@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// release 签名配置（密钥库与口令在 .build-env/keystore/，严禁外传；丢失 = 永远无法更新 App）
+def keystorePropsFile = rootProject.file("../.build-env/keystore/keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+    namespace 'com.vci.mobileide'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.vci.mobileide"
+        minSdk 26
+        // 必须为 28：Android 10+ 禁止 targetSdk≥29 的 App 执行应用数据目录下的文件（SELinux execmod 限制），
+        // 内置 Linux 环境需要从私有目录 exec bash。Termux 官方同样因此保持 targetSdk 28。
+        targetSdk 28
+        versionCode 95
+        versionName "0.30.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file("../.build-env/keystore/" + keystoreProps['storeFile'])
+            storePassword keystoreProps['storePassword']
+            keyAlias keystoreProps['keyAlias']
+            keyPassword keystoreProps['keyPassword']
+        }
+    }
+
+    buildTypes {
+        release {
+            // P0 加固：R8 混淆 + 私有签名；桥方法名由 proguard-rules.pro 保留
+            // 注意：shrinkResources 必须关闭，否则 R8 会误删/混淆 assets/www 下的 JS 函数名
+            minifyEnabled true
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    lint {
+        // targetSdk 28 是内置终端 exec 的硬架构前提（见 defaultConfig 注释），
+        // 分发渠道为直接下载而非 Google Play，豁免 Play 的 targetSdk≥33 硬性检查
+        disable 'ExpiredTargetSdkVersion'
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    // 解压带 unix 权限/符号链接的 bootstrap zip（java.util.zip 不支持 symlink）
+    implementation 'org.apache.commons:commons-compress:1.26.0'
+}

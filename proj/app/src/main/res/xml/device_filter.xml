@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ST-Link 全系列 VID=0x0483；插入这些设备时系统弹出「打开 VCI 工作台」 -->
+<resources>
+    <!-- ST-Link/V2 -->
+    <usb-device vendor-id="1155" product-id="14152" />  <!-- 0x0483 0x3748 -->
+    <!-- ST-Link/V2-1（Nucleo/Disc 板载） -->
+    <usb-device vendor-id="1155" product-id="14154" />  <!-- 0x374a -->
+    <usb-device vendor-id="1155" product-id="14155" />  <!-- 0x374b -->
+    <usb-device vendor-id="1155" product-id="14146" />  <!-- 0x3742 -->
+    <usb-device vendor-id="1155" product-id="14162" />  <!-- 0x3752 -->
+    <!-- ST-Link/V3 -->
+    <usb-device vendor-id="1155" product-id="14158" />  <!-- 0x374e -->
+    <usb-device vendor-id="1155" product-id="14159" />  <!-- 0x374f -->
+    <usb-device vendor-id="1155" product-id="14163" />  <!-- 0x3753 -->
+    <usb-device vendor-id="1155" product-id="14164" />  <!-- 0x3754 -->
+    <usb-device vendor-id="1155" product-id="14165" />  <!-- 0x3755 -->
+    <usb-device vendor-id="1155" product-id="14167" />  <!-- 0x3757 -->
+</resources>

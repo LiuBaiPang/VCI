@@ -1,0 +1,287 @@
+/* ============================================================
+ * 液态玻璃（Liquid Glass）—— 0.24.0 起并入主线的界面风格之一
+ * （与「经典」并列，由 vcix-skin.js 控制切换；极光与玻璃底色都可由用户调）
+ *
+ * 设计要点（液态玻璃 = 半透明材质 + 背景折射 + 高光描边 + 层次深度）：
+ *   ① 背后必须有「可被折射的东西」——这是关键。原来界面是纯色底，
+ *      玻璃浮在上面只会像"另一种纯色"。所以先铺一层缓慢流动的彩色极光
+ *      （body::before，固定定位 + 多个大半径径向渐变，不用 filter:blur
+ *      也能自然柔和，省 GPU），玻璃的真实折射感才有来源。
+ *   ② 玻璃材质 = 半透明深色底 + backdrop-filter 模糊与提饱和 + 1px 顶部高光
+ *      （inset 0 1px 0 rgba(255,255,255,...)，这一条是"像玻璃"的灵魂）
+ *      + 外投影拉开层次 + 较大圆角。
+ *   ③ 只给「大块面」加 backdrop-filter（顶栏/模块/弹窗/下拉），
+ *      按钮和气泡只做半透明+高光。原因是每个 backdrop-filter 都是一次离屏合成，
+ *      几十个按钮全加会让平板明显掉帧。
+ *
+ * 与主题的关系：本皮肤接管全部配色令牌。点原来的主题行会自动退出皮肤
+ * （由 vcix-skin.js 包装 setTheme 实现），两者不会互相打架。
+ *
+ * 加载顺序：必须在 style.css 之后（同为 :root 级属性选择器，靠顺序取胜）。
+ * ============================================================ */
+
+/* ===== 〇、幕后极光：玻璃要折射的对象（三个颜色都可由用户在 🎨 里改） ===== */
+:root[data-skin="liquid"] { background: var(--vcix-page, #05070f); }
+
+/* body 自身必须透明，否则它的背景会盖住 z-index:-1 的极光层
+   （绘制顺序：容器背景 → 负 z-index 子树 → 常规流内容） */
+:root[data-skin="liquid"] body { background: transparent; }
+
+:root[data-skin="liquid"] body::before {
+  content: "";
+  position: fixed;
+  inset: -30%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40% 36% at 16% 20%, rgba(var(--vcix-aurora-1-rgb, 99,102,241),.60), transparent 66%),
+    radial-gradient(36% 40% at 84% 16%, rgba(var(--vcix-aurora-2-rgb, 6,182,212),.50), transparent 68%),
+    radial-gradient(44% 38% at 74% 80%, rgba(var(--vcix-aurora-3-rgb, 168,85,247),.46), transparent 68%),
+    radial-gradient(34% 34% at 24% 84%, rgba(var(--vcix-aurora-2-rgb, 20,184,166),.42), transparent 70%),
+    radial-gradient(70% 60% at 50% 50%, rgba(var(--vcix-glass-rgb, 28,38,88),.55), transparent 76%);
+  animation: vcixAurora 38s ease-in-out infinite alternate;
+}
+@keyframes vcixAurora {
+  0%   { transform: translate3d(-1.5%, -1%, 0) scale(1.05); }
+  50%  { transform: translate3d(2%, 1.5%, 0) scale(1.14); }
+  100% { transform: translate3d(-1%, 2.5%, 0) scale(1.07); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-skin="liquid"] body::before { animation: none; }
+}
+
+/* ===== 一、配色令牌 ===== */
+:root[data-skin="liquid"] {
+  /* 半透明深色底：极光的颜色透上来，文字仍然好读。
+     全部走 --vcix-glass-rgb（用户在 🎨 里选的玻璃底色），改一处全局跟随 */
+  --c-bg: rgba(var(--vcix-glass-rgb, 10,13,26),.42);
+  --c-chrome: rgba(var(--vcix-glass-rgb, 16,20,38),.46);
+  --c-panel: rgba(var(--vcix-glass-rgb, 18,22,42),.40);
+  --c-deep: rgba(var(--vcix-glass-rgb, 4,6,16),.55);
+  --c-surface: rgba(255,255,255,.10);
+  --c-surface-2: rgba(255,255,255,.15);
+  --c-surface-3: rgba(255,255,255,.19);
+  --c-elev: rgba(var(--vcix-glass-rgb, 20,25,46),.66);
+  --c-border: rgba(255,255,255,.16);
+  --c-border-strong: rgba(255,255,255,.28);
+
+  --c-text: #eef2ff;
+  --c-text-dim: #c3ccE8;
+  --c-text-muted: #94a0c4;
+  --c-text-muted2: #727ea3;
+
+  --c-accent: #6ed0ff;               /* 玻璃边缘那种青色高光 */
+  --c-accent-2: #a78bfa;
+  --c-accent-3: #38bdf8;
+  --c-on-accent: #06121c;
+
+  --c-ok: #4ade80;
+  --c-warn: #fbbf24;
+  --c-danger: #fb7185;
+  --c-danger-2: #fda4af;
+
+  --c-bubble-user: rgba(110,208,255,.17);   /* 用户气泡：主色淡玻璃 */
+  --c-bubble-ai: rgba(255,255,255,.075);
+  --c-bubble-tool: rgba(74,222,128,.13);
+  --c-bubble-error: rgba(251,113,133,.15);
+  --c-menu-head: rgba(255,255,255,.085);
+  --c-minimap-1: #6ed0ff;
+  --c-minimap-2: #4ade80;
+
+  --c-ok-dim: rgba(74,222,128,.16);
+  --c-ok-dim2: rgba(74,222,128,.28);
+  --c-warn-dim: rgba(251,191,36,.16);
+  --c-danger-dim: rgba(251,113,133,.16);
+  --c-danger-dim2: rgba(251,113,133,.30);
+
+  --c-white: #ffffff;
+  --c-ink: #0a0f1e;
+  --c-black: #000000;
+  --c-grey: #94a0c4;
+
+  --c-accent-rgb: 110,208,255;
+  --c-ok-rgb: 74,222,128;
+  --c-warn-rgb: 251,191,36;
+  --c-border-rgb: 255,255,255;
+  --shadow-rgb: 0,0,0;
+
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 22px;
+  --shadow-1: 0 2px 8px rgba(0,0,0,.28), 0 8px 24px rgba(0,0,0,.22);
+  --shadow-2: 0 6px 20px rgba(0,0,0,.40), 0 20px 60px rgba(0,0,0,.36);
+  --ring: 0 0 0 3px rgba(110,208,255,.30);
+
+  /* 玻璃三件套（供下面复用，改一处全局生效；高光强度随底色明暗由 JS 调） */
+  --glass-fill: rgba(var(--vcix-glass-rgb, 18,22,42),.42);
+  --glass-sheen: linear-gradient(135deg, rgba(255,255,255,var(--vcix-sheen-max,.10)), rgba(255,255,255,0) 46%);
+  --glass-edge: inset 0 1px 0 rgba(255,255,255,var(--vcix-edge,.20)), inset 0 -1px 0 rgba(255,255,255,.05);
+  --glass-shade: 0 8px 28px rgba(0,0,0,.38);
+}
+
+/* ===== 二、玻璃大面（加 backdrop-filter 的只有这几类） ===== */
+:root[data-skin="liquid"] #topbar,
+:root[data-skin="liquid"] .mod,
+:root[data-skin="liquid"] #settingsBox,
+:root[data-skin="liquid"] #appModalBox,
+:root[data-skin="liquid"] #themePalette,
+:root[data-skin="liquid"] #appSelectMenu,
+:root[data-skin="liquid"] #accountBox,
+:root[data-skin="liquid"] #colorWheel {
+  background-image: var(--glass-sheen);
+  background-color: var(--glass-fill);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: var(--glass-shade), var(--glass-edge);
+  border: 1px solid var(--c-border);
+}
+
+:root[data-skin="liquid"] #topbar {
+  box-shadow: 0 1px 0 rgba(255,255,255,.10), 0 8px 28px rgba(0,0,0,.34);
+  border: none;
+  border-bottom: 1px solid rgba(255,255,255,.13);
+}
+
+:root[data-skin="liquid"] .mod {
+  border-radius: var(--radius-l);
+  margin: 0 3px;
+}
+
+/* 模块标题条：再叠一层更亮的玻璃，形成"玻璃上的玻璃" */
+:root[data-skin="liquid"] .pane-head,
+:root[data-skin="liquid"] .modHead {
+  background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.03));
+  border-bottom: 1px solid rgba(255,255,255,.10);
+}
+
+/* 弹窗遮罩：顺手把背后的界面也磨砂掉，是液态玻璃最有辨识度的一帧 */
+:root[data-skin="liquid"] #appModal,
+:root[data-skin="liquid"] #settingsModal,
+:root[data-skin="liquid"] #accountModal {
+  background: rgba(6,8,18,.52);
+  backdrop-filter: blur(10px) saturate(130%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+}
+:root[data-skin="liquid"] #themePalette { border-radius: var(--radius-l); }
+:root[data-skin="liquid"] #appSelectMenu { border-radius: var(--radius-m); }
+
+/* ===== 三、控件：半透明 + 高光（不加 backdrop-filter，省性能） ===== */
+:root[data-skin="liquid"] button {
+  background: rgba(255,255,255,.09);
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  font-weight: 500;
+  transition: background .15s, border-color .15s, transform .1s;
+}
+:root[data-skin="liquid"] button:active {
+  background: rgba(255,255,255,.18);
+  transform: scale(.97);
+}
+:root[data-skin="liquid"] button:disabled { opacity: .45; }
+
+:root[data-skin="liquid"] input,
+:root[data-skin="liquid"] textarea,
+:root[data-skin="liquid"] select {
+  background: rgba(6,9,20,.42);
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.06);
+}
+:root[data-skin="liquid"] input:focus,
+:root[data-skin="liquid"] textarea:focus {
+  outline: none;
+  border-color: var(--c-accent);
+  box-shadow: var(--ring), inset 0 1px 3px rgba(0,0,0,.24);
+}
+
+/* 聊天气泡：玻璃薄片 */
+:root[data-skin="liquid"] .msg .bubble {
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.11);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.13);
+  padding: 10px 13px;
+}
+:root[data-skin="liquid"] .msg.user .bubble { border-bottom-right-radius: 6px; }
+:root[data-skin="liquid"] .msg.assistant .bubble { border-bottom-left-radius: 6px; }
+:root[data-skin="liquid"] .msg.tool .bubble,
+:root[data-skin="liquid"] .msg.error .bubble { border-radius: var(--radius-m); }
+
+/* 侧栏 / 树 / 选项卡 */
+:root[data-skin="liquid"] .treeItem { border-radius: 9px; padding: 4px 7px; }
+:root[data-skin="liquid"] .treeItem:active,
+:root[data-skin="liquid"] .treeItem.active { background: rgba(255,255,255,.13); }
+:root[data-skin="liquid"] .termTab { border-radius: 9px 9px 0 0; }
+:root[data-skin="liquid"] .termTab.active { background: rgba(255,255,255,.13); color: var(--c-accent); }
+
+/* 主按钮/强调面：用主题色做"有色玻璃" */
+:root[data-skin="liquid"] #btnSend,
+:root[data-skin="liquid"] #tpApply,
+:root[data-skin="liquid"] #btnSaveSettings {
+  background: linear-gradient(180deg, rgba(110,208,255,.30), rgba(110,208,255,.16));
+  border-color: rgba(110,208,255,.45);
+  color: #eaf7ff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.30), 0 4px 16px rgba(110,208,255,.20);
+}
+:root[data-skin="liquid"] #btnSaveSettings { border: 1px solid rgba(110,208,255,.45); }
+
+/* ===== 四、编辑器配色（跟随玻璃，半透明深底） ===== */
+.cm-s-vcix-liquid.CodeMirror { background: rgba(6,9,20,.34); color: #eef2ff; }
+.cm-s-vcix-liquid .CodeMirror-gutters { background: rgba(255,255,255,.035); border-right: 1px solid rgba(255,255,255,.08); }
+.cm-s-vcix-liquid .CodeMirror-linenumber { color: #727ea3; }
+.cm-s-vcix-liquid .CodeMirror-cursor { border-left: 2px solid #6ed0ff; }
+.cm-s-vcix-liquid .CodeMirror-selected { background: rgba(110,208,255,.22) !important; }
+.cm-s-vcix-liquid .CodeMirror-activeline-background { background: rgba(255,255,255,.045); }
+.cm-s-vcix-liquid .CodeMirror-matchingbracket { color: #6ed0ff !important; border-bottom: 1px solid #6ed0ff; }
+.cm-s-vcix-liquid .cm-keyword { color: #a78bfa; }
+.cm-s-vcix-liquid .cm-atom, .cm-s-vcix-liquid .cm-number { color: #fbbf24; }
+.cm-s-vcix-liquid .cm-def { color: #4ade80; }
+.cm-s-vcix-liquid .cm-variable { color: #eef2ff; }
+.cm-s-vcix-liquid .cm-variable-2 { color: #c3cce8; }
+.cm-s-vcix-liquid .cm-property { color: #7dd3fc; }
+.cm-s-vcix-liquid .cm-comment { color: #727ea3; font-style: italic; }
+.cm-s-vcix-liquid .cm-string, .cm-s-vcix-liquid .cm-string-2 { color: #86efac; }
+.cm-s-vcix-liquid .cm-operator { color: #6ed0ff; }
+.cm-s-vcix-liquid .cm-tag { color: #fb7185; }
+.cm-s-vcix-liquid .cm-attribute { color: #fbbf24; }
+.cm-s-vcix-liquid .cm-builtin { color: #7dd3fc; }
+.cm-s-vcix-liquid .cm-meta { color: #c3cce8; }
+
+/* ===== 五、风格开关与玻璃配色区（自绘，无原生控件） ===== */
+.styleGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 2px; }
+.skinCard {
+  border: 1px solid var(--c-border); border-radius: var(--radius-m);
+  background: rgba(255,255,255,.05); padding: 9px 10px; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  transition: border-color .12s, background .12s;
+}
+.skinCard:active { background: rgba(255,255,255,.10); }
+.skinCard.on { border-color: var(--c-accent); box-shadow: var(--ring); }
+.skinCard .skinMeta { flex: 1; min-width: 0; }
+.skinCard .skinName { font-size: 12px; color: var(--c-text); font-weight: 600; }
+.skinCard .skinSub { font-size: 10px; color: var(--c-text-muted); line-height: 1.35; margin-top: 2px; }
+.skinCard.on .skinName { color: var(--c-accent); }
+.skinCard .skinTick { font-size: 13px; color: var(--c-accent); flex: none; }
+.skinHint { font-size: 11px; color: var(--c-text-muted); line-height: 1.5; margin-top: 6px; }
+
+/* 玻璃配色：色块 + 名称，两列 */
+.gcGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
+.gcField { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--c-text-dim); }
+.gcChip {
+  width: 38px; height: 26px; padding: 0; border-radius: var(--radius-s);
+  border: 1px solid var(--c-border); cursor: pointer; flex: none;
+}
+
+/* ===== 六、兜底：不支持 backdrop-filter 的老 WebView 用更实的底，保证可读 ===== */
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  :root[data-skin="liquid"] { background: #0a0e1c; }
+  :root[data-skin="liquid"] body::before { opacity: .5; }
+  :root[data-skin="liquid"] #topbar,
+  :root[data-skin="liquid"] .mod,
+  :root[data-skin="liquid"] #settingsBox,
+  :root[data-skin="liquid"] #appModalBox,
+  :root[data-skin="liquid"] #themePalette,
+  :root[data-skin="liquid"] #appSelectMenu { background-color: rgba(12,16,32,.93); }
+  :root[data-skin="liquid"] input,
+  :root[data-skin="liquid"] textarea { background: rgba(6,9,20,.85); }
+}

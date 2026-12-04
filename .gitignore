@@ -1,0 +1,21 @@
+# 构建产物
+build/
+.gradle/
+*.apk
+*.ap_
+
+# 本机路径与签名（严禁入库）
+local.properties
+.build-env/
+keystore/
+*.keystore
+*.jks
+
+# 工具链与依赖（本地自备）
+jdk-17/
+gradle-home/
+tools/node_modules/
+
+# 杂项
+*.log
+.DS_Store

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 安卓 10 及以下 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- 安卓 11+ 全量文件访问，用于与 Termux 共享 /sdcard 工作区 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- 安卓 13+ 通知运行时权限（超级岛/进度通知需要） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 安卓 16+ 实时更新（Live Update）通知提升许可：声明即可，HyperOS 3 依此自动上岛 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
+    <!-- USB Host（ST-Link/USB-TTL 烧录器）：非必须特性，无 USB 的设备照常安装使用 -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+    <!-- ===== 硬件/传感器权限（插件开发按需授权；声明后系统权限列表才出现对应项） ===== -->
+    <!-- 摄像头 / 麦克风（WebView getUserMedia 需要，运行时授权） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 定位（WebView geolocation 需要，运行时授权） -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 蓝牙：安卓 12+ 为运行时权限；旧系统两条兼容声明 -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <!-- 身体传感器（心率等）/ 运动识别（计步，安卓 10+ 运行时） -->
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- 普通权限（声明即得，无需运行时授权）：NFC / 振动 / 防休眠 -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- 硬件特性标记为可选：无该硬件的设备也能安装 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+    <!-- 让 App 能发现 Termux（安卓 11+ 包可见性） -->
+    <queries>
+        <package android:name="com.termux" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:label="VCI 工作台"
+        android:icon="@mipmap/ic_vci"
+        android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:hardwareAccelerated="true"
+        android:resizeableActivity="true"
+        tools:targetApi="34">
+
+        <!-- 明文 HTTP 放行（usesCleartextTraffic）：本地开发预览 http://127.0.0.1:端口 / 局域网设备
+             都是明文，targetSdk 28 默认拦截会卡死浏览器模块的核心预览流程（a2 冒烟发现） -->
+
+        <!-- 小米自由窗口（小窗）：声明支持多窗口/自由拉伸 -->
+        <!-- 小米工作台「无极窗口 2.0」：小窗模式下像 Windows 一样拖角任意调节比例 -->
+        <property
+            android:name="miui.window.CVW_ENABLED"
+            android:value="true" />
+        <property
+            android:name="miui.window.CVW_MODE"
+            android:value="1" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|density|fontScale"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 插入 ST-Link 时弹出「打开 VCI 工作台」（与 QGC 相同机制） -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
+        </activity>
+    </application>
+</manifest>

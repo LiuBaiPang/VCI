@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark-blue">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>VCI 工作台</title>
+<!-- v0.20：编辑器与预览引擎已内置到 vendor/，离线可用（此前依赖境外 CDN，断网会白屏） -->
+<link rel="stylesheet" href="vendor/codemirror/codemirror.min.css">
+<link rel="stylesheet" href="vendor/codemirror/theme/dracula.min.css">
+<link rel="stylesheet" href="vendor/codemirror/theme/neo.min.css">
+<link rel="stylesheet" href="style.css">
+<!-- 界面风格：液态玻璃。必须排在 style.css 之后 —— 同为 :root 级属性选择器，靠顺序决定优先级 -->
+<link rel="stylesheet" href="vcix-skins.css">
+</head>
+<body>
+
+<!-- 顶栏（固定不动）：左侧按钮 + 中部滑轨预览条 + 右侧操作 -->
+<div id="topbar">
+  <button id="btnFiles" title="文件菜单（新建/保存/项目等）">☰</button>
+  <button id="btnModMenu" title="插件与模块管理（开关/拖动编排顺序）">🧩 插件</button>
+  <span id="brand">VCI 工作台</span>
+  <span id="currentFile">未打开文件</span>
+  <!-- 滑轨预览条：拖动蓝框移动视窗；长按色块拖动编排模块顺序（剪映式） -->
+  <div id="railMap" title="滑轨总览：拖动移动视窗 · 长按色块拖动编排模块顺序"></div>
+  <div class="spacer"></div>
+  <!-- v0.23.1：右侧操作组整体作为一个 flex item —— 顶栏被挤压时整组换到第二行，不再横向挤压/被裁掉。
+       新增顶栏按钮（如登录）请放进 #topActions 内，否则不会跟着这组一起换行。 -->
+  <div id="topActions">
+    <button id="btnTheme" title="界面主题（颜色色盘）">🎨</button>
+    <button id="btnSave" title="保存">保存</button>
+    <button id="btnRun" title="在终端运行当前文件">▶</button>
+    <button id="btnPreview" title="打开/关闭浏览器面板">浏览器</button>
+    <button id="btnSettings" title="AI 设置">⚙</button>
+  </div>
+</div>
+
+<!-- 环境提示条 -->
+<div id="envBanner" class="hidden"></div>
+
+<!-- 无限滑轨：模块在轨上横向拼接，视口左右滑动（类库乐队钢琴） -->
+<div id="viewport">
+<div id="rail">
+
+  <!-- 核心模块：AI 对话（永远存在，不可关闭；可拖动换位） -->
+  <section class="mod modCore" id="chatPanel" data-mod="chat">
+    <div class="pane-head modHead" data-title="AI 助手">
+      <span class="modTitle">AI 助手</span>
+      <button id="btnNewChat" title="新对话">＋</button>
+      <button id="btnChatList" title="历史对话">☰</button>
+    </div>
+    <div class="modBody">
+      <div id="chatLog"></div>
+      <div class="splitter h" id="divChat" title="拖动调整输入区高度"></div>
+      <div id="planModeBar">
+        <div class="planToggle">
+          <button id="btnPlan" class="active">PLAN</button>
+          <button id="btnAct">ACT</button>
+        </div>
+        <span class="planHint" id="planHint">计划模式：AI 只出计划，不执行操作</span>
+        <span id="ctxMeter" title="记忆用量"></span>
+        <span id="cacheMeter" title="提示缓存命中率（命中越高越省越快）">⚡ --</span>
+        <button id="btnCacheInfo" title="查看整体缓存命中情况">📊</button>
+      </div>
+      <div id="chatInputRow">
+        <div id="attachBar" class="hidden"></div>
+        <textarea id="chatInput" placeholder="描述你想构建的东西，例如：用 Node.js 写一个待办事项后端 API，带前端页面"></textarea>
+        <div class="chatBtns">
+          <button id="btnAttach" title="添加图片/文件附件">＋</button>
+          <button id="btnSend">发送</button>
+          <button id="btnStopAgent" class="hidden">停止</button>
+          <button id="btnSendMode" title="发送方式">⏎</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 核心模块：编辑区（永远存在，不可关闭；可拖动换位、可调宽度） -->
+  <section class="mod modCore" id="centerCol" data-mod="editor">
+    <div class="pane-head modHead" data-title="编辑区">
+      <span class="modTitle">编辑区</span>
+    </div>
+    <div class="modBody">
+      <div id="editorWrap">
+        <textarea id="editor"></textarea>
+        <!-- 媒体预览层：图片/视频/PDF/Office/Mermaid -->
+        <div id="viewer" class="hidden"></div>
+      </div>
+      <div class="splitter h" id="divCenter" title="拖动调整终端高度"></div>
+      <div id="terminalPanel">
+        <div class="pane-head termHead">
+          <div id="termTabs"></div>
+          <button id="btnAddTerm" title="新建终端">＋</button>
+        </div>
+        <div id="termPages"></div>
+        <div id="termInputRow">
+          <span>$</span>
+          <input id="termInput" placeholder="输入命令，在内置 Linux 环境执行（如 python main.py）">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 模块：文件资源管理（可关闭，可拖动换位） -->
+  <section class="mod" id="drawer" data-mod="files">
+    <div class="pane-head modHead" data-title="文件">
+      <span class="modTitle">项目文件</span>
+      <button id="btnNewFile" title="新建文件">+文</button>
+      <button id="btnNewDir" title="新建文件夹">+夹</button>
+      <button id="btnRefresh" title="刷新">⟳</button>
+      <button class="modClose" data-mod-close="files" title="关闭模块">×</button>
+    </div>
+    <div class="modBody">
+      <div id="projectBar">
+        <select id="projectSelect" title="切换项目（根目录）"></select>
+        <button id="btnNoSave" title="切换文件不保存修改：关（当前默认切换自动保存）">免存</button>
+        <button id="btnNewProject" title="新建项目">＋</button>
+      </div>
+      <div id="fileTree"></div>
+    </div>
+  </section>
+
+  <!-- 模块：浏览器（原生 WebView 悬浮停靠在此槽位上，全功能系统引擎） -->
+  <section class="mod modClosed" id="browserMod" data-mod="browser">
+    <div class="pane-head modHead" data-title="浏览器">
+      <span class="modTitle">浏览器</span>
+      <button id="btnPointPick" title="指点修改：开启后点页面任意元素，AI 按你的描述改它">🎯 点选</button>
+      <button id="btnRegionPick" title="圈选修改：框选页面任意区域，AI 按你的描述改它">⬜ 圈选</button>
+      <button class="modClose" data-mod-close="browser" title="关闭模块">×</button>
+    </div>
+    <div class="modBody">
+      <!-- 原生浏览器面板的几何占位：面板精确悬浮在此区域上 -->
+      <div id="browserDock"></div>
+    </div>
+  </section>
+
+</div>
+</div>
+
+<!-- 插件安装弹层 -->
+<div id="pluginInstallModal" class="hidden">
+  <div id="pluginInstallBox">
+    <h3>安装插件包</h3>
+    <button id="btnPiPick" class="bigBtn">📦 从系统文件选择器选择（.vcip / .zip）</button>
+    <div class="piOr">—— 或手动输入插件包绝对路径 ——</div>
+    <input id="piPath" placeholder="/sdcard/Download/xxx.vcip">
+    <button id="btnPiPathInstall" class="bigBtn">按路径安装</button>
+    <div id="piMsg"></div>
+    <button id="btnPiCancel" class="bigBtn cancel">取消</button>
+    <p class="hint">插件包也可以是 dsh/Cordis 协议包（zip 或目录放进 工作区/_plugins/ 即可自动承接）；SKILL.md 放进 工作区/_skills/ 即可成为技能。</p>
+  </div>
+</div>
+
+<!-- 插件管理面板（顶栏 🧩 插件 弹出）：安装/激活/卸载/刷新 -->
+<!-- 缓存命中明细（PLAN/ACT 右侧 📊 弹出） -->
+<div id="cachePanel" class="hidden"></div>
+
+<!-- 发送方式菜单（发送按钮右侧 ⏎ 弹出） -->
+<div id="sendModeMenu" class="hidden"></div>
+
+<!-- 界面主题色盘（顶栏 🎨 弹出；点色块切换，可自定义编辑器配色） -->
+<div id="themePalette" class="hidden"></div>
+
+<!-- 应用内弹窗：替代 Android 原生 alert / confirm / prompt（原生弹窗样式无法定制，观感割裂） -->
+<div id="appModal" class="hidden">
+  <div id="appModalBox">
+    <h3 id="appModalTitle"></h3>
+    <div id="appModalMsg"></div>
+    <input id="appModalInput" class="hidden">
+    <div id="appModalBtns"></div>
+  </div>
+</div>
+
+<!-- 自定义下拉：替代原生 select 弹出的系统列表（原生 <select> 本体保留在 DOM 里仅作数据源） -->
+<div id="appSelectMenu" class="hidden"></div>
+
+<!-- 取色圆盘：替代原生 input[type=color]（系统取色器无法定制配色） -->
+<div id="colorWheel" class="hidden">
+  <div class="cwTitle">选择颜色</div>
+  <canvas id="cwCanvas" width="224" height="224"></canvas>
+  <div class="cwValWrap">
+    <input type="range" id="cwVal" min="0" max="100" value="100">
+  </div>
+  <div class="cwRow">
+    <span class="cwPreview" id="cwPreview"></span>
+    <input id="cwHex" maxlength="7" spellcheck="false">
+  </div>
+  <div class="cwSwatches" id="cwSwatches"></div>
+  <div class="cwBtns">
+    <button id="cwCancel">取消</button>
+    <button id="cwOk">确定</button>
+  </div>
+</div>
+
+<div id="modMenu" class="hidden">
+  <div class="pmHead">
+    <span class="pmTitle">插件管理</span>
+    <button id="btnPmRefresh" title="重新扫描 _plugins 目录">⟳ 刷新</button>
+    <button id="btnPmInstall" title="安装新插件包">＋ 安装插件</button>
+  </div>
+  <div id="pmList"></div>
+  <div class="pmFoot">激活的插件出现在滑轨；「不激活」保留文件随时可恢复；「卸载」彻底删除插件文件。</div>
+</div>
+
+<!-- 文件菜单（顶栏 ☰ 弹出，仿 VSCode 文件菜单） -->
+<div id="fileMenu" class="hidden"></div>
+
+<!-- 技能管理面板（顶栏 ☰ 菜单里的「技能」弹出；内容由 ai-skills.js 注入） -->
+<div id="skillsPanel" class="hidden">
+  <div class="pmHead">
+    <span class="pmTitle">技能（Skills）</span>
+    <button id="btnSkillsRefresh" title="重新扫描 _skills 目录">⟳ 刷新</button>
+    <button id="btnSkillsPanelClose" class="panelClose" title="关闭">×</button>
+  </div>
+  <div class="panelScroll">
+    <label>启用开关（启用后 AI 自动加载；目录：工作区/_skills/）</label>
+    <div id="skillList"></div>
+    <div id="skillsSectionHost"></div>
+  </div>
+  <div class="pmFoot">任务命中某技能描述时，AI 先取 SKILL.md 全文再按指令执行；也可从链接安装 .zip / .md 技能包。</div>
+</div>
+
+<!-- MCP 服务器面板（顶栏 ☰ 菜单里的「MCP 服务器」弹出；内容由 ai-mcp.js 注入） -->
+<div id="mcpPanel" class="hidden">
+  <div class="pmHead">
+    <span class="pmTitle">MCP 服务器</span>
+    <button id="btnMcpPanelClose" class="panelClose" title="关闭">×</button>
+  </div>
+  <div class="panelScroll">
+    <div id="mcpSectionHost"></div>
+  </div>
+  <div class="pmFoot">连接后工具以 mcp__服务器__工具 的名字注册给 AI，可直接调用；配置也可写进 工作区/.vci/mcp.json（优先级高于此处）。</div>
+</div>
+
+<!-- 会话列表弹层 -->
+<div id="chatListModal" class="hidden">
+  <div id="chatListBox">
+    <h3>历史对话</h3>
+    <div id="chatListItems"></div>
+    <button id="btnCloseChatList" class="bigBtn cancel">关闭</button>
+  </div>
+</div>
+
+<!-- 新建/打开项目：可视化目录选择器（全量文件权限下替代系统 SAF 选择器） -->
+<div id="newProjModal" class="hidden">
+  <div id="newProjBox" class="dirPickerBox">
+    <h3>新建 / 打开项目</h3>
+    <div id="dpChips">
+      <button class="dpChip" data-path="/sdcard">存储根目录</button>
+      <button class="dpChip" data-path="/sdcard/Download">Download</button>
+      <button class="dpChip" data-path="/sdcard/Documents">Documents</button>
+      <button class="dpChip" data-path="__WORKSPACE__">工作区</button>
+    </div>
+    <div id="dpPathBar">
+      <button id="dpUp" title="上一级">⬆</button>
+      <div id="dpPath">/sdcard</div>
+    </div>
+    <div id="dpList"></div>
+    <div id="dpNewRow">
+      <input id="dpNewName" placeholder="新文件夹名称（在当前目录下创建）">
+      <button id="dpMkdir">创建并选中</button>
+    </div>
+    <div class="row">
+      <button id="dpSelect">✅ 选择当前文件夹</button>
+      <button id="dpCancel" class="cancel">取消</button>
+    </div>
+    <div id="dpHint"></div>
+  </div>
+</div>
+
+<!-- 添加附件入口弹层（相册 / 文件 两入口） -->
+<div id="attachModal" class="hidden">
+  <div id="attachBox">
+    <h3>添加附件</h3>
+    <p class="hint">所选内容会复制到当前项目 inbox/ 目录，发送时随消息带给 AI</p>
+    <button id="btnAttachImage" class="bigBtn">🖼 相册选图片</button>
+    <button id="btnAttachFile" class="bigBtn">📄 文件管理器选文件</button>
+    <button id="btnAttachCancel" class="bigBtn cancel">取消</button>
+  </div>
+</div>
+
+<!-- AI 设置弹窗 -->
+<div id="settingsModal" class="hidden">
+  <div id="settingsBox">
+    <h3>AI 服务设置</h3>
+    <label>已存配置（点「保存」自动存档；选中即整套加载，无需重输 Key）</label>
+    <div class="row" id="cfgSavedRow">
+      <select id="cfgSavedSelect"></select>
+      <button id="btnCfgDelete" title="删除选中的已存配置">删</button>
+    </div>
+    <label>服务商（预设）</label>
+    <select id="presetSelect"></select>
+    <label>API 地址 (Base URL)</label>
+    <input id="cfgBaseUrl" placeholder="https://api.deepseek.com">
+    <label>API Key</label>
+    <input id="cfgApiKey" type="password" placeholder="sk-...">
+    <label>模型</label>
+    <input id="cfgModel" placeholder="deepseek-chat">
+    <label style="margin-top:6px;">视觉能力（只有多模态模型才能"看到"图片；不确定就点右侧自检）</label>
+    <div class="row" style="align-items:center;">
+      <label style="font-size:12px;flex:1;display:flex;align-items:center;gap:6px;margin:0;">
+        <input type="checkbox" id="cfgVision" style="width:auto;">
+        当前模型支持图片输入（多模态 / 视觉）
+      </label>
+      <button id="btnVisionTest">测试视觉能力</button>
+    </div>
+    <div id="visionTestMsg" class="hint"></div>
+    <label style="margin-top:6px;">模型参数（仿 Cline：温度 / 上下文窗口 / 最大输出）</label>
+    <div class="row" id="cfgModelParams">
+      <div class="cfgParam">
+        <span>温度 (0~2)</span>
+        <input id="cfgTemperature" type="number" min="0" max="2" step="0.1" placeholder="0.3">
+      </div>
+      <div class="cfgParam">
+        <span>上下文窗口 (tokens)</span>
+        <input id="cfgContextWindow" type="number" min="8000" step="1000" placeholder="64000">
+      </div>
+      <div class="cfgParam">
+        <span>最大输出 tokens</span>
+        <input id="cfgMaxTokens" type="number" min="256" step="256" placeholder="留空不限">
+      </div>
+      <div class="cfgParam">
+        <span>单任务轮数上限</span>
+        <input id="cfgMaxRounds" type="number" min="5" step="5" placeholder="40">
+      </div>
+      <div class="cfgParam">
+        <span>请求超时 (秒)</span>
+        <input id="cfgReqTimeout" type="number" min="30" step="30" placeholder="600">
+      </div>
+    </div>
+    <div class="hint">请求超时：等模型回答的最长时间。生活化例子：像等公交，超过这个点儿没来就当它脱班了（报错而不是干等）。本地模型（如 MNN）思考慢、首包要几分钟，建议调大；云端 API 快，默认值即可。</div>
+    <div class="hint">单任务轮数上限：AI 干活是「想一步 → 做一步」的循环，每「思考一次 + 执行一批操作」算 1 轮。达到上限时会弹窗问你要不要继续，不会直接卡死。生活化例子：就像你请保洁阿姨打扫屋子，约好「每收拾完一个区域就汇报一次，最多汇报 40 次」——防止她闷头干到天黑（防止 AI 陷入死循环空烧费用）；汇报满 40 次她会停下来问「还继续吗？」，你点头她才接着干。调大适合长任务，调小更省 token。</div>
+    <div id="cfgBudgetHint" class="hint"></div>
+    <label style="margin-top:8px;">AI 工具调用审批（v0.20 新增 · 默认不打断，保持旧行为）</label>
+    <select id="cfgToolApproval">
+      <option value="auto">全自动（不打断）</option>
+      <option value="danger">写删文件 / 跑命令 / 装插件 时确认</option>
+      <option value="each">每次工具调用都确认</option>
+    </select>
+    <div class="row">
+      <button id="btnSaveSettings">保存</button>
+      <button id="btnTestConn">测试连接</button>
+      <button id="btnCloseSettings">关闭</button>
+    </div>
+    <div class="row">
+      <button id="btnDiag">诊断终端环境</button>
+      <button id="btnInstallEnv2">安装终端环境</button>
+      <button id="btnTermuxSettings">App 系统设置</button>
+    </div>
+    <div class="row">
+      <button id="btnFocusDiag">🏝 测试超级岛</button>
+      <button id="btnNotifSettings">通知权限设置</button>
+    </div>
+    <div class="row">
+      <button id="btnCleanJunk">🧹 清理垃圾文件</button>
+    </div>
+    <div class="row">
+      <button id="btnAllFilesAccess">📂 所有文件访问：检查中…</button>
+    </div>
+    <label style="margin-top:10px;">硬件权限（插件开发按需开启；摄像头/麦克风/定位开启后插件直接用 Web API）</label>
+    <div id="hwPermList"></div>
+    <label style="margin-top:10px;">USB 烧录器（ST-Link / USB-TTL；授权并「打开」后，终端内经 $VCI_USB_DEV 访问设备，openocd 等工具可直接用）</label>
+    <div id="usbDevList"></div>
+    <label style="margin-top:10px;">STM32 烧录（ST-Link 原生直烧 · 无需终端环境 · 支持 STM32F4 · .hex/.bin 固件）</label>
+    <div id="stlinkBox"></div>
+    <div class="row" style="align-items:center;margin-top:10px;">
+      <label style="font-size:13px;flex:1;">
+        <b>实验性 proot 模式</b>（重启终端环境后生效）
+        <span style="display:block;font-size:11px;color:var(--c-text-dim);">开启后 apt/dpkg 可工作；不保证所有机型正常，异常请关闭</span>
+      </label>
+      <label class="switch" style="flex-shrink:0;">
+        <input type="checkbox" id="toggleProot">
+        <span class="slider round"></span>
+      </label>
+    </div>
+    <div class="row" style="align-items:center;margin-top:6px;">
+      <label style="font-size:12px;flex:1;display:flex;align-items:center;gap:6px;margin:0;line-height:1.4;">
+        <input type="checkbox" id="toggleProotFakeRoot" style="width:auto;flex:none;">
+        <span>proot 下伪装 root（uid=0）
+          <span style="display:block;font-size:11px;color:var(--c-text-muted);">注意：Termux 版 apt/dpkg 拒绝以 root 运行，开启伪装后 apt 会不可用；只在确实需要 uid=0 时开</span>
+        </span>
+      </label>
+    </div>
+    <div id="pkgStatusCard" style="margin-top:10px;font-size:12px;background:var(--c-bg);border-radius:8px;padding:8px 12px;color:var(--c-text);line-height:1.7;"></div>
+    <div id="settingsMsg"></div>
+    <div id="appVersion"></div>
+    <p class="hint">提示：需选择支持「工具调用 (function calling)」的模型，Agent 才能自动读写文件、执行命令。</p>
+    <p class="hint">技能（Skills）与 MCP 服务器设置已移到左上角 ☰ 菜单里。</p>
+  </div>
+</div>
+
+<script src="vendor/codemirror/codemirror.min.js"></script>
+<script src="vendor/codemirror/mode/xml/xml.min.js"></script>
+<script src="vendor/codemirror/mode/javascript/javascript.min.js"></script>
+<script src="vendor/codemirror/mode/css/css.min.js"></script>
+<script src="vendor/codemirror/mode/python/python.min.js"></script>
+<script src="vendor/codemirror/mode/htmlmixed/htmlmixed.min.js"></script>
+<script src="vendor/codemirror/mode/clike/clike.min.js"></script>
+<script src="vendor/codemirror/mode/markdown/markdown.min.js"></script>
+<script src="vendor/codemirror/mode/shell/shell.min.js"></script>
+<script src="pc-shim.js"></script><!-- PC 端桥垫片：无原生 AndroidBridge 时激活，Android 下自动退出 -->
+<script src="capabilities-doc.js"></script><!-- 能力说明文档（给 AI 的系统提示注入，随 APK 打包） -->
+<script src="ai-mcp.js"></script><!-- v0.20 新增：MCP 客户端（能力分类：AI 扩展） -->
+<script src="ai-skills.js"></script><!-- v0.20 新增：Skills 增强（能力分类：AI 扩展） -->
+<script src="ai-account.js"></script><!-- v0.21 新增：账号登录与中转站接入（能力分类：AI 扩展） -->
+<script src="ai-models.js"></script><!-- v0.23.5 新增：厂商预设 + 实时拉取可用模型（能力分类：AI 扩展） -->
+<script src="env-guard.js"></script><!-- v0.22 新增：终端环境防误删 + 已装包备份恢复（能力分类：系统安全） -->
+<script src="vcix-skin.js"></script><!-- 0.24 新增：界面风格引擎（经典 / 液态玻璃，各自可调色）。须在 app.js 之前：首次绘制前挂 data-skin，防闪色 -->
+<script src="app.js"></script>
+</body>
+</html>
