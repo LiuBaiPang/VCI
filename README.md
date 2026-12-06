@@ -27,6 +27,14 @@
 
 **改了 `src/main` 的 JS 后，出包前必须跑 `node tools/obfuscate-www.js`** 同步到 `src/release/assets/www`，否则 release 包会带旧前端且构建仍显示成功。
 
+## 协议
+
+本项目采用 **[GPL-3.0](LICENSE)** 开源协议 —— 你可以自由使用、修改、分发（含商用），
+但衍生作品必须以 GPL-3.0 同样开源发布，并保留署名。
+
+第三方组件（CodeMirror、Mermaid、pdf.js、SheetJS、内置 Linux 用户态等）各自遵循其原始协议，
+汇总见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
 ## 文档
 
 构建与产品说明、ST-Link 烧录回归清单、账号中转接口文档等见工作区 `VCI工作台-*.md` 系列。

@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-06 · 采用 GPL-3.0 开源协议
+
+- **决定：项目以 GPL-3.0 开源**（仓库新增 `LICENSE` 官方全文 + README 协议段）。
+- 选型理由：核心诉求是"**保护**"—— 挡住别人闭源商用；AGPL 对纯安卓 App 无意义；Apache-2.0/MIT 保护不足（允许闭源商用）；GPL-3.0 衍生必须同样开源，且本仓库源码公开天然满足其"对应源码"义务。
+- 配套新增 `THIRD-PARTY-NOTICES.md`：汇总内置第三方组件协议（CodeMirror/MIT、Mermaid/MIT、mammoth/BSD-2、pdf.js/Apache-2.0、SheetJS/Apache-2.0、内置 Linux 用户态含 GPL 系组件及源码获取方式）。
+- 保留后续双授权空间：版权仍归本人，将来可对商业方另开授权（MySQL/Qt 模式）。
+
+---
+
 ## 2026-12-06 · 首个公开 Release 发布（v0.24.0）
 
 - Release：[VCI 工作台 v0.24.0 · 界面风格并入](https://github.com/LiuBaiPang/VCI/releases/tag/v0.24.0)
