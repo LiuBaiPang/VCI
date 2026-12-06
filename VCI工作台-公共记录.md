@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-06 · 首个公开 Release 发布（v0.24.0）
+
+- Release：[VCI 工作台 v0.24.0 · 界面风格并入](https://github.com/LiuBaiPang/VCI/releases/tag/v0.24.0)
+- 附件：`VCI-Workbench-v0.24.0-release.apk`（33,147,635 字节，即 `apk产出\VCI工作台-v0.24.0-界面风格并入-release.apk`，versionCode 94）
+- **附件名为什么是英文**：GitHub 会把 Release 资产文件名里的中文洗掉（实测 `VCI工作台-…-release.apk` 会被替换成 `VCI.-…-release.apk`），所以资产名统一用 `VCI-Workbench-vX.Y.Z-release.apk`；本地中文名产物不受影响。
+- 版本口径：本次发的是 0.24.0 构建包；仓库源码已统一至 0.30.0（versionCode 95），**下一版 Release 起按 A.B.C 规则出包**（见《VCI工作台-功能记录》）。
+
+---
+
 ## 2026-12-04 · 版本号全量统一为 0.30.0
 
 **决定：当前新版标号统一改为 `0.30.0`，全部位置一致。**
