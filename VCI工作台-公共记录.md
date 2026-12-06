@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-06 · 仓库转为 Public，正式开源
+
+- **决定：仓库可见性 private → public，项目正式开源。**
+- 转公开前完成敏感信息扫描：无高危密钥模式、无硬编码密码/令牌、无 keystore/私钥文件，仅 3 个提交全部人工核查，干净。
+- 已知公开信息：提交者邮箱 `wo12138@outlook.com` 会随提交历史显示（如介意可改用 GitHub noreply 邮箱并重写历史）。
+- 开源三件套就位：`LICENSE`（GPL-3.0）+ `THIRD-PARTY-NOTICES.md` + README 协议段。
+- 仓库地址：https://github.com/LiuBaiPang/VCI
+
+---
+
 ## 2026-12-06 · 采用 GPL-3.0 开源协议
 
 - **决定：项目以 GPL-3.0 开源**（仓库新增 `LICENSE` 官方全文 + README 协议段）。
