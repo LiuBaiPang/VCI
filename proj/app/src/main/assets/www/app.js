@@ -41,7 +41,7 @@ const Bridge = {
   focusDiagnose: () => JSON.parse(AndroidBridge.focusDiagnose()),
 
   // 异步接口：Promise 化
-  _pending: { http: {}, shell: {}, install: {}, dir: {}, pluginFile: {}, attach: {}, usb: {}, stlink: {} },
+  _pending: { http: {}, shell: {}, install: {}, dir: {}, pluginFile: {}, attach: {}, usb: {}, stlink: {}, photo: {} },
   _lastFlashReqId: "",
 
   httpPost(url, headers, body, timeoutSec = 300) {
@@ -113,6 +113,15 @@ const Bridge = {
     });
   },
 
+  /** 系统相机拍照（v0.31）：调起手机自带相机，结果经 __photoDone 异步回传 {ok,path,name|error} */
+  cameraTakePhoto(destPath) {
+    return new Promise((resolve) => {
+      const id = "ph" + Date.now() + Math.random().toString(36).slice(2);
+      this._pending.photo[id] = resolve;
+      AndroidBridge.cameraTakePhoto(JSON.stringify({ reqId: id, destPath: destPath || "" }));
+    });
+  },
+
   /** 申请 USB 设备授权（系统弹框），结果回调 __usbDone */
   usbRequestPerm(device) {
     return new Promise((resolve) => {
@@ -169,6 +178,11 @@ window.__attachPicked = (id, data) => {
 window.__usbDone = (id, data) => {
   const r = Bridge._pending.usb[id];
   if (r) { delete Bridge._pending.usb[id]; r(data); }
+};
+// 相机拍照结果（原生 → JS）
+window.__photoDone = (id, data) => {
+  const r = Bridge._pending.photo[id];
+  if (r) { delete Bridge._pending.photo[id]; r(data); }
 };
 // ST-Link 烧录进度/终态事件（Kotlin 烧录线程 → JS）
 window.__stlinkEvent = (id, ev) => {
@@ -4148,6 +4162,27 @@ const PluginAPI = {
   "stlink.watch.open":   { perm: "usb", fn: (p) => Bridge.stlinkMem(JSON.stringify({ op: "open", swdKhz: p.swdKhz })) },
   "stlink.watch.close":  { perm: "usb", fn: () => Bridge.stlinkMem(JSON.stringify({ op: "close" })) },
   "stlink.watch.status": { perm: "usb", fn: () => Bridge.stlinkMem(JSON.stringify({ op: "status" })) },
+  // 相机（v0.31，perm "camera" 需插件清单声明）：走系统相机 App，不走 getUserMedia
+  // （插件 iframe 是 opaque origin，getUserMedia 实测报 Invalid security origin，无解）
+  "camera.status": { perm: "camera", fn: () => JSON.parse(AndroidBridge.cameraStatus()) },
+  "camera.takePhoto": { perm: "camera", fn: async (p) => {
+    const r = await Bridge.cameraTakePhoto((p && p.destPath) || "");
+    if (!r || !r.ok) return { ok: false, error: (r && r.error) || "拍照失败" };
+    // 顺带给一份缩略 dataUrl：插件 iframe 读不了本地文件（fs.read 是文本读，二进制会坏），
+    // 直接返回预览图最省事。原生侧已做 EXIF 旋转 + 采样缩放 + JPEG 压缩，不会把几 MB 塞进桥。
+    let dataUrl = null;
+    try {
+      const d = Bridge.imageToDataUrl(r.path, 1024, 80);
+      if (d && d.ok && d.dataUrl) dataUrl = d.dataUrl;
+    } catch (e) {}
+    return { ok: true, path: r.path, name: r.name, size: r.size, dataUrl: dataUrl };
+  } },
+  // 把文件加进聊天待发附件（发消息时随消息带给 AI）——拍照交给 AI 分析的出口
+  "chat.attach": { perm: null, fn: (p) => {
+    if (!p || !p.path) return { ok: false, error: "缺少 path" };
+    if (typeof window.__attachImage !== "function") return { ok: false, error: "宿主未就绪" };
+    return window.__attachImage(String(p.path), String(p.name || ""), String(p.mime || ""));
+  } },
   // 插件生成自身新实例模块（如点 agent 节点弹子对话框）：会话级、可关、可插到轨道最左、标题栏可定制颜色
   "plugin.spawn": { perm: null, fn: (p, plug) => Plugins.spawn(plug, p) },
   "plugin.close": { perm: null, fn: (p, plug) => {
@@ -4249,7 +4284,7 @@ const Plugins = {
       `<div class="pane-head modHead" data-title="${esc(title)}">` +
       `<span class="modTitle">${esc(title)}</span>` +
       `<button class="modClose" title="关闭">×</button>` +
-      `</div><div class="modBody"><iframe class="modFrame" sandbox="allow-scripts allow-popups allow-forms"></iframe></div>`;
+      `</div><div class="modBody"><iframe class="modFrame" sandbox="allow-scripts allow-popups allow-forms" allow="camera microphone"></iframe></div>`;
     if (p.headBg) sec.querySelector(".modHead").style.background = String(p.headBg); // 标题栏定制（agent 色/渐变）
     $("rail").appendChild(sec);
     ModuleBus.register({ id, title, defaultW: p.defaultW || 380, minW: 280 });
@@ -4279,7 +4314,7 @@ const Plugins = {
       `<div class="pane-head modHead" data-title="${esc(manifest.name)}">` +
       `<span class="modTitle">${esc(manifest.name)}</span>` +
       `<button class="modClose" title="关闭模块">×</button></div>` +
-      `<div class="modBody"><iframe class="modFrame" sandbox="allow-scripts allow-popups allow-forms"></iframe></div>`;
+      `<div class="modBody"><iframe class="modFrame" sandbox="allow-scripts allow-popups allow-forms" allow="camera microphone"></iframe></div>`;
     $("rail").appendChild(sec);
     sec.querySelector("iframe").srcdoc = doc;
     sec.querySelector(".modClose").onclick = () => ModuleBus.close(id);
@@ -5146,6 +5181,18 @@ function bindEvents() {
     });
   }
 
+  // 插件通道：把文件加进聊天待发附件（renderAttachBar 在 bindEvents 作用域内，从这里暴露出去）
+  window.__attachImage = (path, name, mime) => {
+    if (!path) return { ok: false, error: "缺少 path" };
+    State.attachments.push({
+      ok: true, path,
+      name: name || path.split("/").pop(),
+      mime: mime || "image/jpeg",
+    });
+    renderAttachBar();
+    return { ok: true, count: State.attachments.length };
+  };
+
   async function pickAttach(kind) {
     $("attachModal").classList.add("hidden");
     const r = await Bridge.pickAttachment(kind, State.workspace + "/inbox");
@@ -5162,6 +5209,19 @@ function bindEvents() {
   $("btnAttachCancel").onclick = () => $("attachModal").classList.add("hidden");
   $("btnAttachImage").onclick = () => pickAttach("image");
   $("btnAttachFile").onclick = () => pickAttach("file");
+  // 拍照：调起系统相机，拍完自动进待发附件（与相册选图同一条出口）
+  $("btnAttachCamera").onclick = async () => {
+    $("attachModal").classList.add("hidden");
+    toast("正在调起相机…");
+    const r = await Bridge.cameraTakePhoto("");
+    if (r && r.ok) {
+      State.attachments.push({ ok: true, path: r.path, name: r.name, mime: "image/jpeg", size: r.size });
+      renderAttachBar();
+      toast("已拍照: " + r.name);
+    } else if (r && r.error && r.error !== "已取消") {
+      toast("拍照失败: " + r.error);
+    }
+  };
 
   // ---------- 图片 → 视觉模型：统一收集 + 原生压缩 ----------
   // 旧路径靠 fsReadBase64 整读 + JS canvas 压缩，超 4MB 才压、压缩失败就静默丢弃整张图，

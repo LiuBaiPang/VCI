@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -28,6 +29,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 
 class MainActivity : Activity() {
 
@@ -643,6 +646,15 @@ class MainActivity : Activity() {
                 cb.invoke(origin, grantResults.any { it == PackageManager.PERMISSION_GRANTED }, false)
                 pendingGeo = null
             }
+            // 相机权限拿到 → 继续刚才那次拍照；被拒 → 回错误，不静默失败
+            REQ_CAMERA_PHOTO_PERM -> {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    launchCameraIntent()
+                } else if (::bridge.isInitialized) {
+                    bridge.onPhotoTaken(pendingPhotoReqId, null, "相机权限被拒绝")
+                    pendingPhotoReqId = ""; pendingPhotoFile = ""
+                }
+            }
         }
     }
 
@@ -694,6 +706,52 @@ class MainActivity : Activity() {
         startActivityForResult(intent, if (kind == "image") REQ_PICK_ATTACH_IMG else REQ_PICK_ATTACH_FILE)
     }
 
+    // ---------- 系统相机拍照（v0.31，插件/聊天共用的原生相机入口） ----------
+    // 为什么走 Intent 而不是 Camera2：手机自带相机 App 已经适配好自家相机 HAL（小米尤甚），
+    // 我们只负责"存哪、怎么回传"，跨机型最稳、代码量最小。
+    // 注意：Manifest 声明了 CAMERA 权限 → 按 Android 规则，ACTION_IMAGE_CAPTURE 之前必须已授权。
+
+    private var pendingPhotoReqId: String = ""
+    private var pendingPhotoFile: String = ""
+
+    /** 调起系统相机拍一张照。destPath 为绝对路径（须在工作区内），结果经 window.__photoDone 回传 */
+    fun takePhotoFromBridge(reqId: String, destPath: String) {
+        pendingPhotoReqId = reqId
+        pendingPhotoFile = destPath
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), REQ_CAMERA_PHOTO_PERM)
+            return
+        }
+        launchCameraIntent()
+    }
+
+    private fun launchCameraIntent() {
+        val dest = pendingPhotoFile
+        if (dest.isEmpty()) return
+        try {
+            val f = File(dest)
+            f.parentFile?.mkdirs()
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            // 有些 OEM 相机（含小米部分版本）不继承 intent 上的授权 flags → 显式再授一次目标包
+            val res = intent.resolveActivity(packageManager)
+            if (res == null) {
+                bridge.onPhotoTaken(pendingPhotoReqId, null, "没有可用的相机应用")
+                pendingPhotoReqId = ""; pendingPhotoFile = ""
+                return
+            }
+            grantUriPermission(res.packageName, uri,
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivityForResult(intent, REQ_CAMERA_PHOTO)
+        } catch (e: Exception) {
+            bridge.onPhotoTaken(pendingPhotoReqId, null, e.message ?: "调起相机失败")
+            pendingPhotoReqId = ""; pendingPhotoFile = ""
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PICK_DIR && ::bridge.isInitialized) {
@@ -702,6 +760,11 @@ class MainActivity : Activity() {
             bridge.onPluginFilePicked(resultCode, data)
         } else if ((requestCode == REQ_PICK_ATTACH_IMG || requestCode == REQ_PICK_ATTACH_FILE) && ::bridge.isInitialized) {
             bridge.onAttachmentPicked(resultCode, data)
+        } else if (requestCode == REQ_CAMERA_PHOTO && ::bridge.isInitialized) {
+            // 成功与否以"文件真的落盘"为准：部分 OEM 的 resultCode 不可靠（写成功却回 CANCELED）
+            bridge.onPhotoTaken(pendingPhotoReqId, pendingPhotoFile,
+                if (resultCode == Activity.RESULT_OK) null else "已取消")
+            pendingPhotoReqId = ""; pendingPhotoFile = ""
         }
     }
 
@@ -711,8 +774,10 @@ class MainActivity : Activity() {
         private const val REQ_NOTIF = 4103
         private const val REQ_PICK_ATTACH_IMG = 4104
         private const val REQ_PICK_ATTACH_FILE = 4105
+        private const val REQ_CAMERA_PHOTO = 4106
         private const val REQ_WEB_PERM = 4201
         private const val REQ_GEO_PERM = 4202
+        private const val REQ_CAMERA_PHOTO_PERM = 4204
         private const val REQ_HW_GENERIC = 4203
     }
 

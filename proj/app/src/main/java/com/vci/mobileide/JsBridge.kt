@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.webkit.JavascriptInterface
@@ -789,6 +790,87 @@ class JsBridge(private val context: Context, private val webView: WebView) {
             callbackJs("window.__attachPicked", reqId, result)
         }
     }
+
+    // ---------- 相机拍照（v0.31，插件/聊天共用） ----------
+    // 走系统相机 App（Intent + EXTRA_OUTPUT），不经 Camera2：跨机型最稳，小米相机 HAL 由小米自己适配。
+    // 为什么不让插件直接用 getUserMedia：插件 iframe 是 sandbox 无 allow-same-origin 的 opaque origin，
+    // 实测报 `SecurityError: Invalid security origin`（Permissions Policy 之外的第二道闸），
+    // 要解开只能加 allow-same-origin，那会让插件绕过 VCI.call 直接摸到 AndroidBridge —— 破坏整个权限模型。
+    // 主页面（顶层、非 iframe）的 getUserMedia 是通的，那条路留给主界面自己用。
+
+    private var photoReqId: String = ""
+
+    /**
+     * 拍照。params = {reqId, destPath?}；destPath 缺省落到工作区根 inbox/。
+     * 立即返回 {ok, reqId}，真正结果经 window.__photoDone(reqId, {ok,path,name|error}) 异步回传。
+     */
+    @JavascriptInterface
+    fun cameraTakePhoto(paramsJson: String): String {
+        return try {
+            val p = JSONObject(paramsJson)
+            val reqId = p.optString("reqId", "p" + System.currentTimeMillis())
+            photoReqId = reqId
+            // 目标路径：只允许工作区内（与 resolveSafe 同规则），默认 inbox/
+            val dest = p.optString("destPath", "")
+            val out = if (dest.isNotEmpty()) {
+                val f = resolveSafe(dest); f.parentFile?.mkdirs(); f
+            } else {
+                val dir = File(workspaceRoot, "inbox").apply { mkdirs() }
+                File(dir, "photo_" + System.currentTimeMillis() + ".jpg")
+            }
+            val act = context as? MainActivity
+            if (act == null) {
+                photoReqId = ""
+                return err("无法调起相机")
+            }
+            act.takePhotoFromBridge(reqId, out.absolutePath)
+            JSONObject().put("ok", true).put("reqId", reqId).toString()
+        } catch (e: Exception) {
+            photoReqId = ""
+            err(e.message ?: "cameraTakePhoto 失败")
+        }
+    }
+
+    /**
+     * MainActivity 拍照结果回传。以**文件真的落盘**为准，不看 resultCode——
+     * 部分 OEM（小米部分版本）写成功却回 CANCELED，看 resultCode 会把成功当失败。
+     */
+    fun onPhotoTaken(reqId: String, destPath: String?, error: String?) {
+        if (reqId.isEmpty()) return
+        photoReqId = ""
+        executor.execute {
+            val f = destPath?.let { File(it) }
+            var ok = f != null && f.exists() && f.length() > 0
+            // 相机 App 返回时文件可能还没 flush 完 → 轮询最多 1.5s 等它写完
+            var waited = 0
+            while (!ok && waited < 1500) { Thread.sleep(150); waited += 150
+                ok = f != null && f.exists() && f.length() > 0 }
+            val res = JSONObject().put("reqId", reqId)
+            if (ok) {
+                res.put("ok", true).put("path", f!!.absolutePath).put("name", f!!.name)
+                    .put("size", f!!.length())
+            } else {
+                res.put("ok", false).put("error", error ?: "拍照失败（未生成照片）")
+            }
+            callbackJs("window.__photoDone", reqId, res)
+        }
+    }
+
+    /** 相机可用性自检：权限状态 + 系统里有没有相机 App（给插件/设置页显示） */
+    @JavascriptInterface
+    fun cameraStatus(): String {
+        return try {
+            val granted = context.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val probe = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            val hasApp = probe.resolveActivity(context.packageManager) != null
+            JSONObject().put("ok", true)
+                .put("permission", granted)
+                .put("hasCameraApp", hasApp)
+                .toString()
+        } catch (e: Exception) { err(e.message ?: "cameraStatus 失败") }
+    }
+
     private var pluginPickReqId: String = ""
 
     /** 调起系统文件选择器（SAF）选插件包；复制进 _plugins/ 后回调 window.__pluginFilePicked */

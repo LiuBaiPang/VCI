@@ -123,6 +123,14 @@ window.VCI_CAPABILITIES_DOC = `## 工作台能力全册（本机全部功能与�
 - 程序化切换（供插件/脚本用）：VCIX_SKIN.set("liquid") 切玻璃、VCIX_SKIN.set("") 切回经典（记 off，不会刷新后又跳回玻璃）、VCIX_SKIN.setGlassColors({accent:"#ff6b9d"}) 改玻璃配色、VCIX_SKIN.resetGlassColors() 恢复默认。
 - 液态玻璃依赖 backdrop-filter（GPU 合成）。若在低端设备上觉得卡，改 vcix-skins.css 里的 blur(22px) 降档即可（改一处全局生效）；不支持 backdrop-filter 的老 WebView 会自动改用更实底色，功能不受影响。
 
+### 11.5 相机拍照（0.31 起，原生桥）
+- **两条通道**：① 插件走 VCI.call('camera.takePhoto') / VCI.call('camera.status')；② 聊天附件栏「📷 拍照」按钮走同一条链。都调**手机自带相机 App**（Intent + EXTRA_OUTPUT），不经 Camera2——跨机型最稳，小米相机 HAL 由小米自己适配。
+- **为什么插件不能用 getUserMedia**：插件 iframe 是 sandbox 无 allow-same-origin 的 opaque origin，实测报 SecurityError: Invalid security origin（Permissions Policy 之外的第二道闸）。要解开只能加 allow-same-origin，那会让插件绕过 VCI.call 直接摸到 AndroidBridge，破坏整个权限模型。**主页面（顶层、非 iframe）的 getUserMedia 是通的**，那条路留给主界面自己用。
+- **插件接口**：camera.status → {permission, hasCameraApp}；camera.takePhoto → {ok, path, name, size}（destPath 缺省落工作区根 inbox/）。权限 camera 需插件清单声明；Android 运行时权限缺失会自动弹系统授权框，授权后自动续跑。
+- **交给 AI 分析**：拍完调 chat.attach（{path, name, mime}）把照片加进聊天待发附件，随下一条消息发给模型。也可自己 fs.read 读文件。
+- **落盘位置**：工作区根/inbox/photo_<时间戳>.jpg，与相册选图同目录，fs.read 与 extractImageRefs 都认。
+- **已知坑**：部分 OEM（小米部分版本）写成功却回 RESULT_CANCELED，所以宿主**以文件是否真的落盘为准**，并在返回后轮询最多 1.5s 等 flush。
+
 ### 12. 文件与卫生纪律（必须遵守）
 - 路径一律用当前项目根目录内的绝对路径；工作区根目录只放项目文件夹。
 - 下载物（.deb/索引/SDK 等）一律放 $VCI_SHARED/dl；项目目录禁止留存 >1MB 非源码文件（assets/ 素材除外）；构建中间产物放 build/ 且用完即清。

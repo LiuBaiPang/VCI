@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>相机测试</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+         background:var(--c-bg,#12162a); color:var(--c-text,#eef2ff); font-size:13px; padding:12px; }
+  h3 { font-size:14px; margin-bottom:8px; color:var(--c-accent,#6ed0ff); }
+  .card { background:var(--c-panel,#1a1f36); border:1px solid var(--c-border,#2a3050);
+          border-radius:10px; padding:12px; margin-bottom:10px; }
+  .hint { font-size:11px; color:var(--c-text-muted,#8a93b5); line-height:1.6; margin-top:6px; }
+  button { background:var(--c-accent,#6ed0ff); color:#0a0e1c; border:none; border-radius:8px;
+           padding:9px 16px; font-size:13px; font-weight:600; cursor:pointer; margin-right:8px; }
+  button:disabled { opacity:.45; }
+  button.ghost { background:transparent; color:var(--c-text-dim,#b9c2e0);
+                 border:1px solid var(--c-border,#2a3050); }
+  #preview { width:100%; max-height:220px; object-fit:contain; border-radius:8px;
+             background:#000; display:none; margin-top:8px; }
+  #status { font-size:12px; line-height:1.7; color:var(--c-text-dim,#b9c2e0); margin-top:8px;
+            white-space:pre-wrap; word-break:break-all; }
+  .ok { color:#4ade80; } .bad { color:#fb7185; }
+  .row { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .tag { font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.08); }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h3>① 接口自检</h3>
+  <div id="diag">检测中…</div>
+</div>
+
+<div class="card">
+  <h3>② 拍照（系统相机）</h3>
+  <button id="btnShot">📷 拍照</button>
+  <button id="btnRefresh" class="ghost">刷新自检</button>
+  <img id="preview" alt="">
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <h3>③ 交给 AI 分析</h3>
+  <div class="hint">把刚拍的照片加进聊天待发附件，回到主界面点「发送」即随消息发给模型。</div>
+  <button id="btnSend" disabled>加入待发附件</button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var shotPath = "", shotName = "";
+  var $ = function (id) { return document.getElementById(id); };
+
+  function setStatus(html, cls) {
+    var n = $("status");
+    n.innerHTML = html;
+    n.className = cls || "";
+  }
+
+  /** 探测三层：VCI.call 通道 / Android 相机权限 / 系统相机 App + getUserMedia 现状 */
+  async function diagnose() {
+    var lines = [];
+    function line(label, ok, detail) {
+      lines.push('<div class="row"><span class="tag">' + (ok ? "✓" : "✗") + " " + label + "</span>" +
+        '<span>' + detail + "</span></div>");
+    }
+
+    // 1) VCI.call 通道本身
+    try {
+      var r = await VCI.call("camera.status");
+      if (r && r.ok) {
+        line("VCI.call 通道", true, "已连上宿主");
+        line("Android 相机权限", r.permission === true, r.permission === true ? "已授权" : "未授权（拍照时会自动弹授权框）");
+        line("系统相机 App", r.hasCameraApp === true, r.hasCameraApp === true ? "已检测到" : "未检测到，无法拍照");
+      } else {
+        line("VCI.call 通道", false, (r && r.error) || "camera.status 返回异常");
+      }
+    } catch (e) {
+      line("VCI.call 通道", false, "异常: " + e.message);
+    }
+
+    // 2) iframe 内 getUserMedia 现状（记录实测结论，便于诊断）
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        line("iframe getUserMedia", false, "mediaDevices 不可用");
+      } else {
+        var s = await navigator.mediaDevices.getUserMedia({ video: true });
+        s.getTracks().forEach(function (t) { t.stop(); });
+        line("iframe getUserMedia", true, "可用");
+      }
+    } catch (e) {
+      // 实测预期：SecurityError: Invalid security origin（sandbox opaque origin，无法靠 allow 解决）
+      line("iframe getUserMedia", false, e.name + (e.message ? ": " + e.message : ""));
+    }
+
+    lines.push('<div class="hint">说明：插件运行在 sandbox iframe（opaque origin）里，' +
+      "浏览器按安全策略禁止它直接访问摄像头，这是设计使然——" +
+      "所以拍照走「宿主原生桥 → 系统相机 App」，这也是跨机型最稳的路径。</div>");
+
+    $("diag").innerHTML = lines.join("");
+  }
+
+  async function shoot() {
+    var btn = $("btnShot");
+    btn.disabled = true;
+    setStatus("正在调起相机…请在相机里拍照，拍完按返回/完成", "");
+    try {
+      var r = await VCI.call("camera.takePhoto", {});
+      if (!r || !r.ok) {
+        setStatus("✗ 拍照失败：" + ((r && r.error) || "未知错误"), "bad");
+        btn.disabled = false;
+        return;
+      }
+      shotPath = r.path; shotName = r.name;
+      // 宿主直接返回预览 dataUrl（插件读不了本地二进制文件）
+      if (r.dataUrl) {
+        $("preview").src = r.dataUrl;
+        $("preview").style.display = "block";
+      }
+      setStatus("✓ 已保存<br>路径：<span style='word-break:break-all'>" + r.path + "</span><br>大小：" +
+        (r.size ? (r.size / 1024).toFixed(1) + " KB" : "未知"), "ok");
+      $("btnSend").disabled = false;
+    } catch (e) {
+      setStatus("✗ 异常：" + e.message, "bad");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function sendToAI() {
+    if (!shotPath) return;
+    try {
+      var r = await VCI.call("chat.attach", { path: shotPath, name: shotName, mime: "image/jpeg" });
+      if (r && r.ok) {
+        setStatus("✓ 已加入待发附件（" + r.count + " 个）。回到主界面点「发送」即可让 AI 分析这张图。", "ok");
+      } else {
+        setStatus("✗ 加入失败：" + ((r && r.error) || "未知错误"), "bad");
+      }
+    } catch (e) {
+      setStatus("✗ 异常：" + e.message, "bad");
+    }
+  }
+
+  $("btnShot").onclick = shoot;
+  $("btnSend").onclick = sendToAI;
+  $("btnRefresh").onclick = diagnose;
+  diagnose();
+})();
+</script>
+</body>
+</html>

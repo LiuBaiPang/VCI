@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 路径表：让系统相机 App 能把照片直接写进我们的目标文件（EXTRA_OUTPUT）。
+  覆盖三处：
+    ws     —— 工作区 /sdcard/VCodingProjects（拍照默认落这里，AI 才读得到）
+    app_files —— 应用专属外部目录（兜底）
+    cache  —— 缓存目录（兜底）
+  exported=false + grantUriPermissions=true：外部 App 只能访问我们主动 grant 的那一个 URI。
+-->
+<paths>
+    <external-path name="ws" path="VCodingProjects" />
+    <external-files-path name="app_files" path="." />
+    <cache-path name="cache" path="." />
+</paths>

@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-12-08 · 0.31.0：插件相机原生桥（versionCode 96）
+
+- **决定：插件拍照不再走 `getUserMedia`，改走宿主原生桥 → 系统相机 App。**
+- 依据：实测确认插件的 `sandbox` iframe 是 opaque origin，`getUserMedia` 被 Permissions Policy 与
+  `SecurityError: Invalid security origin` 两道闸门挡住，且都无法靠 `allow` 属性安全绕过。
+- 交付：`JsBridge.cameraTakePhoto/cameraStatus` + `MainActivity` 调起系统相机（FileProvider 落盘到 `inbox/`）、
+  `window.__photoDone` 异步回传、插件 API `camera.status`/`camera.takePhoto`/`chat.attach`、
+  聊天附件栏 📷 拍照按钮、能力文档 11.5 节、测试插件 `tools/camera-test.vcip`。
+- 版本：`versionName 0.30.0 → 0.31.0`、`versionCode 95 → 96`（按 A.B.C 规则，B 段 +1，属"新增功能"）。
+- 验证：MuMu + ZCode 内置 Android 模拟器双环境实测通过；release 包（R8 + 前端混淆）在 MuMu 上跑通同一链路。
+- 测试设施：为用 ZCode 内置 Android 模拟器插件，配置了 `plugins.options.android-emulator...sdk_path`
+  （原文件已备份为 `config.json.bak-*`），并把 emulator / 系统镜像装到 `~/Android/Sdk`，AVD 名 `vci_test`。
+
+---
+
 ## 2026-12-06 · 仓库转为 Public，正式开源
 
 - **决定：仓库可见性 private → public，项目正式开源。**
