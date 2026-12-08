@@ -1193,3 +1193,243 @@ button:focus-visible, input:focus, textarea:focus, select:focus {
 .mpRow.on { color: var(--c-accent); background: rgba(var(--c-accent-rgb),.12); }
 .mpRow.on::after { content: " ✓"; }
 .mpEmpty { padding: 8px 10px; font-size: 12px; color: var(--c-text-dim); }
+
+/* ============================================================
+ * UX 改造（P1/P2，2026-12）：浮动提示 / 空输入抖动 / 停止态 /
+ * 错误直达按钮 / 弹窗校验红字 —— 全部自绘，无原生控件
+ * ============================================================ */
+#toastLayer {
+  position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
+  z-index: 300; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; pointer-events: none;
+  max-width: min(92vw, 560px);
+}
+.toastItem {
+  pointer-events: auto; cursor: pointer;
+  background: var(--c-elev); color: var(--c-text);
+  border: 1px solid var(--c-border-strong); border-radius: 999px;
+  padding: 9px 18px; font-size: 13px; line-height: 1.45; text-align: center;
+  box-shadow: var(--shadow-1);
+  animation: toastIn .22s cubic-bezier(.2,.9,.3,1.2);
+  max-width: 100%;
+}
+.toastItem.out {
+  opacity: 0; transform: translateY(-6px);
+  transition: opacity .25s, transform .25s;
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-10px) scale(.96); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* 空输入轻晃（点发送但没打字时） */
+@keyframes uxShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+.shake { animation: uxShake .3s ease; }
+
+/* 发送键的「停止」原位态（运行中且非等待回答时） */
+#btnSend.asStop {
+  background: var(--c-danger); border-color: var(--c-danger);
+  color: #fff; font-weight: 600;
+}
+#btnSend.asStop:active { filter: brightness(1.12); }
+
+/* 错误气泡里的直达动作按钮（如「⚙ 打开设置」） */
+.errAction { display: inline-block; margin-top: 8px; margin-right: 6px; }
+
+/* 弹窗校验红字（appDialog validate 槽） */
+#appModalMsg.err { color: var(--c-danger); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  .toastItem, .shake { animation: none !important; }
+}
+
+/* ============================================================
+ * 设置页分区重构（P1-2）：五分区 + 搜索 + 底部常驻操作条
+ * 布局：#settingsBox 固定高度列布局，.setBody 单独滚动，
+ *       保存/测试/关闭永远钉在底部（保存反馈不再滚丢）
+ * ============================================================ */
+#settingsBox {
+  position: relative;
+  width: min(94vw, 780px); max-width: 780px;
+  max-height: 88vh;
+  overflow: hidden;               /* 滚动交给 .setBody */
+  display: flex; flex-direction: column;
+  padding: 0; gap: 0;
+}
+#settingsBox h3 { padding: 16px 18px 0; margin: 0; }
+.setSearchRow { padding: 10px 18px 0; flex: none; }
+#setSearch {
+  width: 100%; box-sizing: border-box;
+  padding: 9px 12px; font-size: 13px; border-radius: 10px;
+  background: var(--c-panel); border: 1px solid var(--c-border);
+  color: var(--c-text); outline: none;
+}
+#setSearch:focus { border-color: rgba(var(--c-accent-rgb),.6); box-shadow: var(--ring); }
+
+.setNav { display: flex; gap: 6px; padding: 10px 18px 0; flex-wrap: wrap; flex: none; }
+#settingsBox .setTab {
+  border-radius: 999px; padding: 7px 13px; font-size: 12.5px; cursor: pointer;
+  background: var(--c-surface); border: 1px solid var(--c-border);
+  color: var(--c-text-dim); transition: background .15s, border-color .15s, color .15s;
+}
+#settingsBox .setTab:hover { background: var(--c-surface-2); }
+#settingsBox .setTab.on {
+  background: rgba(var(--c-accent-rgb),.16); border-color: rgba(var(--c-accent-rgb),.55);
+  color: var(--c-accent); font-weight: 600;
+}
+.setBody { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 18px 10px; }
+.setSec { display: flex; flex-direction: column; gap: 14px; }
+.setSec.hidden { display: none; }
+.setRow { display: flex; flex-direction: column; gap: 6px; }
+.setRow.hidden { display: none; }
+#settingsBox .setRow > label {
+  font-size: 12.5px; color: var(--c-text-dim); font-weight: 600; letter-spacing: .02em;
+}
+.setDesc {
+  font-style: normal; font-weight: 400; color: var(--c-text-muted);
+  font-size: 11.5px; display: block; margin-top: 3px; line-height: 1.55;
+}
+.setSpacer { flex: 1; }
+
+/* ?气泡：参数长说明（生活化例子）收纳处，一点即看 */
+#settingsBox .qBtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; margin-left: 6px;
+  border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1;
+  background: var(--c-surface); border: 1px solid var(--c-border-strong);
+  color: var(--c-text-dim); vertical-align: middle; cursor: pointer;
+}
+#settingsBox .qBtn:hover { background: var(--c-surface-2); color: var(--c-text); }
+#tipBubble {
+  position: absolute; z-index: 30; max-width: 300px;
+  background: var(--c-elev); color: var(--c-text-dim);
+  border: 1px solid var(--c-border-strong); border-radius: 12px;
+  padding: 10px 12px; font-size: 12px; line-height: 1.7; font-weight: 400;
+  box-shadow: var(--shadow-2); white-space: normal; text-align: left;
+}
+
+/* 温度：滑条 + 数字框成对（Carbon 模式；只作用于温度，不影响取色盘的 #cwVal） */
+.tempPair { display: flex; align-items: center; gap: 10px; }
+.tempPair input[type="number"] { width: 88px; flex: none; }
+.tempPair input[type="range"] {
+  flex: 1; -webkit-appearance: none; appearance: none;
+  background: transparent; height: 24px; margin: 0;
+}
+.tempPair input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px; background: var(--c-surface-2);
+}
+.tempPair input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 18px; height: 18px; border-radius: 50%; margin-top: -6px;
+  background: var(--c-accent); border: 2px solid rgba(255,255,255,.8);
+  box-shadow: 0 1px 4px rgba(0,0,0,.4); cursor: pointer;
+}
+
+/* 参数预设 chip（上下文窗口 32k/64k/128k） */
+.chipRow { display: flex; gap: 6px; }
+#settingsBox .pChip {
+  border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+  background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text-dim);
+}
+#settingsBox .pChip.on {
+  background: rgba(var(--c-accent-rgb),.16); border-color: rgba(var(--c-accent-rgb),.55);
+  color: var(--c-accent); font-weight: 600;
+}
+
+/* 底部常驻操作条：状态文案 + 保存/测试/关闭 永远可见 */
+#setStickyBar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 18px; border-top: 1px solid var(--c-border);
+  background: var(--c-panel); flex: none;
+}
+#settingsMsg {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--c-text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#settingsMsg:empty { display: none; }
+.setStickyBtns { display: flex; gap: 8px; flex: none; margin-left: auto; }
+
+/* 窄屏：分区条横向滚动 */
+@media (max-width: 640px) {
+  #settingsBox { width: 96vw; max-height: 92vh; }
+  .setNav { flex-wrap: nowrap; overflow-x: auto; }
+  #settingsBox .setTab { flex: none; }
+}
+
+/* 文件菜单分组标题（P1-3：文件 / 界面 / 扩展 三段） */
+.fmGroup {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .08em;
+  color: var(--c-text-muted); padding: 8px 12px 3px;
+  user-select: none; -webkit-user-select: none;
+}
+
+/* ============================================================
+ * 聊天流改造（P2-1）：回到底部 / 长文折叠 / 计划挂起 chip
+ * ============================================================ */
+#chatPanel .modBody { position: relative; }
+#chatJump {
+  position: absolute; top: 8px; right: 10px; z-index: 6;
+  border-radius: 999px; padding: 6px 14px; font-size: 12px;
+  background: var(--c-elev); border: 1px solid var(--c-border-strong);
+  color: var(--c-text); box-shadow: var(--shadow-1); cursor: pointer;
+}
+#chatJump.hidden { display: none; }
+
+/* 长消息折叠 */
+.bubble.clamped {
+  max-height: 560px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 80%, transparent 99%);
+  mask-image: linear-gradient(#000 80%, transparent 99%);
+}
+.expandBtn {
+  display: block; margin: 4px auto 2px; font-size: 12px;
+  padding: 5px 16px; cursor: pointer;
+}
+
+/* 计划挂起常驻提示 */
+#planChip {
+  flex: none; margin: 0 8px 4px; padding: 7px 12px;
+  border-radius: 12px; font-size: 12.5px; cursor: pointer;
+  background: rgba(var(--c-warn-rgb),.14);
+  border: 1px solid rgba(var(--c-warn-rgb),.45);
+  color: var(--c-warn); text-align: center;
+}
+#planChip.hidden { display: none; }
+#planChip:active { background: rgba(var(--c-warn-rgb),.24); }
+
+/* 文件右键菜单改造（P2-2）：背板 / 危险项红字 / 空树引导 */
+#ctxBackdrop { position: fixed; inset: 0; z-index: 99; background: transparent; }
+#fileCtxMenu .dangerItem { color: var(--c-danger); font-weight: 600; }
+#fileCtxMenu .fmGroup { padding-top: 6px; }
+.treeEmpty {
+  text-align: center; padding: 26px 12px; font-size: 13px;
+  color: var(--c-text-dim); line-height: 2;
+}
+.treeEmpty span { font-size: 11.5px; color: var(--c-text-muted); }
+/* 右键菜单宽度约束（P2-2）：width:100% 的按钮会把收缩容器撑到视口级，显式钉住 */
+#fileCtxMenu { width: max-content; min-width: 176px; max-width: min(84vw, 300px); }
+#fileCtxMenu button { width: auto; }
+
+/* ============================================================
+ * 触控与细节（P2-3）：热区加大 / 分隔条命中区 / 缓存标签
+ * ============================================================ */
+/* 面板头按钮：紧凑头里的最小合理热区 */
+.modHead button { padding: 6px 10px; min-width: 30px; min-height: 30px; }
+/* 独立小操作：一律 36px 起（历史删除×、目录上移、免存、面板×、附件×、插件×） */
+.chatListDel, #dpUp, #btnNoSave, .attachX, .plugX, .plugTrash {
+  min-width: 36px; min-height: 36px;
+}
+#settingsCloseSticky { width: 36px !important; height: 36px !important; }
+/* 分隔条：视觉仍是细线，命中区 9→14px */
+.splitter.v { width: 14px; margin: 0 -6px; }
+.splitter.v::after { left: 6px; }
+.splitter.v:hover::after, .splitter.v.active::after { left: 5px; }
+.splitter.h { height: 14px; margin: -5px 0; }
+.splitter.h::after { top: 6px; }
+.splitter.h:hover::after, .splitter.h.active::after { top: 5px; }

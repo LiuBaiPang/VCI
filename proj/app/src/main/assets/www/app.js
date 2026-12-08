@@ -224,7 +224,11 @@ async function renderStlinkBox() {
   let res;
   try { res = Bridge.stlinkList(); } catch (e) { res = { ok: false, error: String(e) }; }
   if (!res.ok) {
-    box.innerHTML = `<div style="font-size:12px;color:var(--c-danger);">ST-Link 枚举失败：${res.error || "未知错误"}</div>`;
+    // PC 桥没有原生 USB 枚举：给一句人话，不再裸奔红色 TypeError（P1-2 清理）
+    const unsupported = /is not a function|is not defined|undefined/.test(String(res.error || ""));
+    box.innerHTML = unsupported
+      ? `<div style="font-size:12px;color:var(--c-text-dim);">当前环境不支持 USB 枚举（PC 桥模式）——ST-Link 烧录请在安卓设备上使用。</div>`
+      : `<div style="font-size:12px;color:var(--c-danger);">ST-Link 枚举失败：${esc(res.error || "未知错误")}</div>`;
     return;
   }
   const probes = res.probes || [];
@@ -423,6 +427,7 @@ async function loadTree(dir, container) {
     return;
   }
   container.innerHTML = "";
+  let shown = 0;
   for (const item of res.items) {
     if (item.name === ".vci-jobs" || item.name === ".vci") continue;
     const div = document.createElement("div");
@@ -460,12 +465,20 @@ async function loadTree(dir, container) {
     attachFileMenu(div, item.path, item.isDir);
     // W5：长按拖动 → 移动文件/文件夹到目标文件夹
     attachFileDrag(div, item.path, item.isDir);
+    shown++;
+  }
+  // 空状态引导（P2-2）：不再是一块纯空白，告诉用户是空的、下一步点哪
+  if (!shown && container === $("fileTree")) {
+    container.innerHTML = '<div class="treeEmpty">📂 这个目录还没有文件<br><span>点上方「+文」新建第一个文件</span></div>';
   }
 }
 
 // ---------- 文件树长按/右键菜单（W5：新建/复制/剪切/粘贴/复制路径/重命名/删除/侧边栏预览） ----------
 let fileCtxMenu = null;
-function closeFileMenu() { fileCtxMenu?.remove(); fileCtxMenu = null; }
+function closeFileMenu() {
+  fileCtxMenu?.remove(); fileCtxMenu = null;
+  document.getElementById("ctxBackdrop")?.remove(); // 背板随菜单一起走（P2-2）
+}
 
 function dirnameOf(p) { const i = p.lastIndexOf("/"); return i > 0 ? p.substring(0, i) : p; }
 function basenameOf(p) { return p.substring(p.lastIndexOf("/") + 1); }
@@ -484,16 +497,23 @@ function showFileMenu(x, y, path, isDir) {
       toast("路径已加入输入框，补充描述后发送");
     }],
     ["🆕 新建文件", async () => {
-      const name = await appPrompt("新建文件", "", "文件名，例如 index.html");
+      // 落点写进标题 + 空值拦截（UX 改造 P1-1/P1-3）
+      const at = baseDir.startsWith(State.workspace) ? "工作区/" + baseDir.slice(State.workspace.length).replace(/^\//, "") : baseDir;
+      const name = await appPrompt("新建文件 · 将创建到 " + (at || "工作区根目录") + "/", "", "文件名，例如 index.html", {
+        validate: (v) => String(v || "").trim() ? "" : "文件名不能为空——请输入名字，或点「取消」",
+      });
       if (!name) return;
       const r = Bridge.fsWrite(baseDir + "/" + name, "");
-      if (r.ok) { refreshTree(); openFile(baseDir + "/" + name); } else toast(r.error);
+      if (r.ok) { refreshTree(); openFile(baseDir + "/" + name); toast("已创建 " + name); } else toast(r.error);
     }],
     ["🆕 新建文件夹", async () => {
-      const name = await appPrompt("新建文件夹", "", "文件夹名");
+      const at = baseDir.startsWith(State.workspace) ? "工作区/" + baseDir.slice(State.workspace.length).replace(/^\//, "") : baseDir;
+      const name = await appPrompt("新建文件夹 · 将创建到 " + (at || "工作区根目录") + "/", "", "文件夹名", {
+        validate: (v) => String(v || "").trim() ? "" : "文件夹名不能为空——请输入名字，或点「取消」",
+      });
       if (!name) return;
       const r = Bridge.fsMkdir(baseDir + "/" + name);
-      if (r.ok) refreshTree(); else toast(r.error);
+      if (r.ok) { refreshTree(); toast("已创建文件夹 " + name); } else toast(r.error);
     }],
     ["📋 复制", () => {
       State.fileClipboard = { path, mode: "copy" };
@@ -529,17 +549,43 @@ function showFileMenu(x, y, path, isDir) {
       if (r.ok) refreshTree(); else toast(r.error);
     }],
   ];
-  for (const [label, fn, disabled] of items) {
-    const btn = document.createElement("button");
-    btn.textContent = label;
-    if (disabled) { btn.disabled = true; btn.style.opacity = ".4"; }
-    btn.onclick = () => { closeFileMenu(); fn(); };
-    fileCtxMenu.appendChild(btn);
+  // P2-2：按索引分组渲染（对象操作 / 剪贴板 / 危险隔离），删除红字独占一段；
+  // 根目录禁用 重命名/剪切/删除；宽度自适应 + 背板防误触
+  const isRoot = isDir && path === State.rootWorkspace;
+  const groupDefs = [
+    [null, [0, 1, 2, 7, 8]],          // 对象操作（新建×2、重命名、侧边栏预览）
+    ["剪贴板", [3, 4, 5, 6]],
+    ["危险操作", [9]],
+  ];
+  for (const [groupTitle, idxs] of groupDefs) {
+    if (groupTitle) {
+      const h = document.createElement("div");
+      h.className = "fmGroup";
+      h.textContent = groupTitle;
+      fileCtxMenu.appendChild(h);
+    }
+    for (const i of idxs) {
+      const [label, fn, disabled] = items[i];
+      const btn = document.createElement("button");
+      btn.textContent = label;
+      if (i === 9) btn.classList.add("dangerItem");
+      let dis = !!disabled;
+      if (isRoot && (i === 7 || i === 4 || i === 9)) dis = true; // 根目录：不许重命名/剪切/删除
+      if (dis) { btn.disabled = true; btn.style.opacity = ".4"; }
+      btn.onclick = () => { closeFileMenu(); fn(); };
+      fileCtxMenu.appendChild(btn);
+    }
   }
+  // 背板：点菜单外任意处即关，同时挡住下层误触（P2-2）
+  const backdrop = document.createElement("div");
+  backdrop.id = "ctxBackdrop";
+  backdrop.onclick = closeFileMenu;
+  document.body.appendChild(backdrop);
   document.body.appendChild(fileCtxMenu);
-  fileCtxMenu.style.left = Math.min(x, window.innerWidth - 180) + "px";
-  fileCtxMenu.style.top = Math.min(y, window.innerHeight - fileCtxMenu.offsetHeight - 10) + "px";
-  setTimeout(() => document.addEventListener("click", closeFileMenu, { once: true }), 0);
+  // 宽度自适应（P2-2：去掉写死 180px，长项不再顶出屏幕右缘）
+  const mw = fileCtxMenu.offsetWidth, mh = fileCtxMenu.offsetHeight;
+  fileCtxMenu.style.left = Math.max(6, Math.min(x, window.innerWidth - mw - 8)) + "px";
+  fileCtxMenu.style.top = Math.max(6, Math.min(y, window.innerHeight - mh - 10)) + "px";
 }
 
 function attachFileMenu(el, path, isDir) {
@@ -552,8 +598,12 @@ function attachFileMenu(el, path, isDir) {
   // 触屏长按（500ms，移动或抬起则取消）
   let timer = null;
   el.addEventListener("touchstart", (e) => {
+    el.__menuOpen = false;
     timer = setTimeout(() => {
+      // 拖拽已在进行/刚结束就不弹菜单（与 longPressDrag 的位移阈值方案配套，P1-3）
+      if (el.__lpSuppress || el.classList.contains("menuDragSrc")) return;
       showFileMenu(e.touches[0].clientX, e.touches[0].clientY, path, isDir);
+      el.__menuOpen = true;
     }, 500);
   });
   el.addEventListener("touchend", () => clearTimeout(timer));
@@ -629,11 +679,11 @@ function refreshProjectList() {
     sel.appendChild(o);
   };
   addOpt("📂 工作区根目录", State.rootWorkspace);
-  // 工作区内一级目录
+  // 工作区内一级目录（P2-2：过滤 _ 开头的内部目录，别把 _modules/_plugins 当项目列出来）
   const r = Bridge.fsList(State.rootWorkspace);
   if (r.ok) {
     for (const it of r.items) {
-      if (!it.isDir || it.name.startsWith(".")) continue;
+      if (!it.isDir || it.name.startsWith(".") || it.name.startsWith("_")) continue;
       addOpt("📁 " + it.name, it.path);
     }
   }
@@ -642,6 +692,8 @@ function refreshProjectList() {
     if (p.path.startsWith(State.rootWorkspace)) continue;
     addOpt("🗂 " + p.name, p.path);
   }
+  // 直达入口：新建/打开项目不再藏在 ☰ 菜单里（P2-2）
+  addOpt("🆕 新建 / 打开项目…", "__newProject__");
   sel.value = State.workspace;
   if (sel.__rebuild) sel.__rebuild();   // 自绘下拉的显示文本跟随 value 变化
 }
@@ -661,7 +713,7 @@ async function switchProject(path) {
   State.dirty = false;
   if (cm) cm.setValue("");
   hideViewer();
-  $("currentFile").textContent = "未打开文件";
+  syncFileTitles();
   // 所有终端切到新的根目录
   Terms.list.forEach(t => { t.cwd = path; });
   localStorage.setItem("vci.projectPath", path);
@@ -896,6 +948,8 @@ function renderHistoryMsg(m) {
 function loadChat() {
   State.chatHistory = [];
   $("chatLog").innerHTML = "";
+  hidePlanChip(); // 换会话后旧的“计划待批准”提示不再适用（P2-1）
+  try { $("chatJump")?.classList.add("hidden"); } catch (e) {}
   if (!State.sessionId) { showWelcome(); return; }
   const r = Bridge.fsRead(chatsDir() + "/" + State.sessionId + ".json");
   if (r.ok) {
@@ -907,6 +961,7 @@ function loadChat() {
         State.sessionCreated = (data && data.created) || Date.now();
         for (const m of hist) renderHistoryMsg(m);
         addMsg("assistant", `📂 已恢复「${State.currentProject || "工作区根目录"}」的对话（${hist.length} 条），可继续聊。`);
+        $("chatLog").scrollTop = $("chatLog").scrollHeight; // 打开会话定位到底部（不再停在半句话）
         updateCtxMeter(); // 启动即显示 🧠 指示
         return;
       }
@@ -947,7 +1002,7 @@ function initEditor() {
     lineWrapping: false,
     extraKeys: { "Ctrl-S": saveCurrentFile },
   });
-  cm.on("change", () => { State.dirty = true; });
+  cm.on("change", () => { State.dirty = true; syncFileTitles(); });
 }
 
 function modeForFile(path) {
@@ -979,6 +1034,31 @@ function mediaKindOf(ext) {
   return null;
 }
 
+/** 顶栏当前文件 + 编辑区标题统一刷新（P2-3）：文件名进标题条，未保存加 ● 脏点。
+ *  兼容 / 与 \ 两种分隔符（PC 桥路径是反斜杠，只按 / 切会把全路径当文件名） */
+function syncFileTitles() {
+  try {
+    const cur = State.currentFile;
+    let rel = "未打开文件";
+    if (cur) {
+      rel = cur;
+      const ws = State.workspace;
+      if (ws && (cur.startsWith(ws + "/") || cur.startsWith(ws + "\\"))) rel = cur.substring(ws.length + 1);
+    }
+    const dot = (State.dirty && cur) ? "● " : "";
+    if ($("currentFile")) $("currentFile").textContent = dot + rel;
+    const t = document.querySelector("#centerCol .modTitle");
+    if (t) {
+      if (!cur) { t.textContent = "编辑区"; t.title = ""; }
+      else {
+        const name = rel.substring(Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\")) + 1);
+        t.textContent = dot + name;
+        t.title = cur;
+      }
+    }
+  } catch (e) {}
+}
+
 function openFile(path) {
   // 切换即保存（默认，不再弹确认）；文件浏览器顶部「免存」开关打开时才直接丢弃未保存修改
   if (State.dirty && State.currentFile && localStorage.getItem("vci.noSaveOnSwitch") !== "1") {
@@ -990,6 +1070,7 @@ function openFile(path) {
   State.currentFile = path;
   State.dirty = false;
   $("currentFile").textContent = path.replace(State.workspace + "/", "");
+  syncFileTitles();
   document.querySelectorAll(".treeItem").forEach(el =>
     el.classList.toggle("active", el.dataset.path === path));
 
@@ -1032,7 +1113,7 @@ function saveCurrentFile() {
   if (!State.currentFile) { toast("没有打开的文件"); return; }
   const res = Bridge.fsWrite(State.currentFile, cm.getValue());
   if (res.ok) {
-    State.dirty = false; toast("已保存 ✓");
+    State.dirty = false; toast("已保存 ✓"); syncFileTitles();
     // 保存的是 html 且浏览器开着 → 同步刷新渲染
     const ext = (State.currentFile || "").split(".").pop().toLowerCase();
     if ((ext === "html" || ext === "htm") && State.webOpen) {
@@ -1289,7 +1370,7 @@ function runCurrentFile() {
     java: `javac "${name}" && java "${name.replace(/\.java$/, "")}"`,
   };
   const cmd = cmdMap[ext];
-  if (!cmd) { toast("暂不支持运行 ." + ext + " 文件"); return; }
+  if (!cmd) { toast("暂不支持运行 ." + ext + " —— 可直接运行 .py .js .sh .html .java，其它文件可在终端里执行"); return; }
   const t = activeTerm();
   if (t) t.cwd = dir;
   runInTerminal(cmd, t);
@@ -2016,6 +2097,50 @@ function attachBubbleCopy(div, bubble) {
   };
 }
 
+/** 聊天是否贴底（追加内容前调用：贴底才跟随，翻历史不打断 —— UX 改造 P2-1） */
+function chatAtBottom() {
+  const log = $("chatLog");
+  return !log || log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+}
+/** 追加后按需滚动（配合 chatAtBottom 在追加前记录的值用） */
+function scrollChatBottom(force) {
+  const log = $("chatLog");
+  if (log && (force || chatAtBottom())) log.scrollTop = log.scrollHeight;
+}
+
+/** 「回到底部」按钮状态（P2-1）：贴底隐藏，翻上去就浮出 */
+function syncChatJump() {
+  const jump = $("chatJump"), log = $("chatLog");
+  if (!jump || !log) return;
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  jump.classList.toggle("hidden", atBottom);
+}
+
+/** 长消息折叠（P2-1）：超阈值收起 + 展开/收起按钮；幂等，可对同一气泡重复调用 */
+function clampLongBubble(div) {
+  try {
+    if (!div || div.dataset.clampDone) return;
+    const b = div.querySelector(":scope > .bubble");
+    if (!b) return;
+    if (b.scrollHeight <= 560) return;
+    div.dataset.clampDone = "1";
+    b.classList.add("clamped");
+    const btn = document.createElement("button");
+    btn.className = "expandBtn";
+    btn.textContent = "展开全文 ▾";
+    btn.onclick = () => {
+      const clamped = b.classList.toggle("clamped");
+      btn.textContent = clamped ? "展开全文 ▾" : "收起 ▴";
+      if (clamped) b.scrollIntoView({ block: "nearest" });
+    };
+    div.appendChild(btn);
+  } catch (e) {}
+}
+
+/** 计划挂起常驻提示（P2-1）：生成即亮、批准/答复即灭，点击跳到计划卡 */
+function showPlanChip() { const c = $("planChip"); if (c) c.classList.remove("hidden"); }
+function hidePlanChip() { const c = $("planChip"); if (c) c.classList.add("hidden"); }
+
 function addMsg(role, content, cls = "") {
   const log = $("chatLog");
   const div = document.createElement("div");
@@ -2025,9 +2150,13 @@ function addMsg(role, content, cls = "") {
     ? `<div class="bubble md" tabindex="0">${mdRender(content)}</div>`
     : `<div class="bubble" tabindex="0">${esc(content)}</div>`;
   div.innerHTML = `<div class="role">${role === "user" ? "我" : role === "tool" ? "🔧 工具" : "AI"}<button class="bubbleCopy" title="复制本气泡">📋</button></div>${body}`;
+  // 只有本来就贴底（或首屏空日志）才自动跟随滚动；用户翻历史时不再被拽到底部
+  const nearBottom = !log.children.length || chatAtBottom();
   log.appendChild(div);
   attachBubbleCopy(div, div.querySelector(".bubble"));
-  log.scrollTop = log.scrollHeight;
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+  else syncChatJump(); // 没跟滚（用户在翻历史）→ 浮出「回到底部」
+  if (role === "assistant") requestAnimationFrame(() => clampLongBubble(div));
   return div.querySelector(".bubble");
 }
 
@@ -2105,8 +2234,9 @@ function addPlanCard(planMd, onApprove, onRevise) {
     `<div class="planCardBody md">${mdRender(planMd)}</div>` +
     `<div class="planActions"><button class="btnApprove">✅ 批准并开始执行</button><button class="btnRevise">✏️ 提出修改意见</button></div>` +
     `</div></div>`;
+  const wasBottom = chatAtBottom();
   log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
+  if (wasBottom) log.scrollTop = log.scrollHeight;
   const btns = div.querySelectorAll(".planActions button");
   const lock = () => btns.forEach(b => { b.disabled = true; });
   div.querySelector(".btnApprove").onclick = () => { lock(); onApprove(); };
@@ -2159,8 +2289,9 @@ function addToolCallMsg(name, argsJson, ok = true) {
     const hidden = full.classList.toggle("hidden");
     arrow.textContent = hidden ? "▸" : "▾";
   };
+  const wasBottom = chatAtBottom();
   log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
+  if (wasBottom) log.scrollTop = log.scrollHeight;
 }
 
 // ---------- AI 中途提问（选项按钮，借鉴 Cline OptionsButtons） ----------
@@ -2177,8 +2308,12 @@ let pendingSpecImages = null;
 function syncAgentButtons() {
   const waiting = !!(pendingAsk || pendingPlan);
   const running = !!State.agentRunning;
-  $("btnSend").classList.toggle("hidden", running && !waiting);
-  $("btnStopAgent").classList.toggle("hidden", !running);
+  const asStop = running && !waiting; // 运行中：发送键原位变成「停止」，不再凭空消失（UX 改造 P1-1）
+  const send = $("btnSend");
+  send.classList.toggle("asStop", asStop);
+  send.textContent = asStop ? "停止" : "发送";
+  // 等你回答/批准时：发送键可用 + 独立停止键也保留（可中途弃跑）；其余情况停止键隐藏
+  $("btnStopAgent").classList.toggle("hidden", !(running && waiting));
 }
 
 /** ask_user 参数容错解析：模型偶发输出非严格 JSON（尾逗号/单引号/注释），尽力提取 question/options */
@@ -2265,9 +2400,39 @@ function abortAgent() {
   }
 }
 
+/**
+ * 浮动提示（UX 改造 P1-1）：顶部居中玻璃浮条，不再塞进聊天流。
+ * 旧实现把每条系统反馈伪装成 AI 消息插进对话——聊天被噪音污染、
+ * 还会把正在阅读历史的用户拽到底部。保留 3s 自动消失与可点关。
+ */
 function toast(msg) {
-  const b = addMsg("assistant", "💬 " + msg);
-  setTimeout(() => b.closest(".msg")?.remove(), 3000);
+  try {
+    let layer = document.getElementById("toastLayer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "toastLayer";
+      document.body.appendChild(layer);
+    }
+    // 贴着顶栏下沿出现（顶栏可能换行变高，每次现算）
+    try {
+      const bar = document.getElementById("topbar");
+      if (bar) layer.style.top = Math.round(bar.getBoundingClientRect().bottom + 10) + "px";
+    } catch (e) {}
+    const t = document.createElement("div");
+    t.className = "toastItem";
+    t.textContent = msg;
+    t.onclick = () => t.remove();
+    layer.appendChild(t);
+    while (layer.children.length > 3) layer.firstChild.remove(); // 防刷屏
+    setTimeout(() => {
+      t.classList.add("out");
+      setTimeout(() => t.remove(), 260);
+    }, 3000);
+  } catch (e) {
+    // 浮层失败兜底：退回旧行为，反馈绝不能凭空消失
+    const b = addMsg("assistant", "💬 " + msg);
+    setTimeout(() => b.closest(".msg")?.remove(), 3000);
+  }
 }
 
 // ---------- Plan / Act 模式（借鉴 Cline） ----------
@@ -2306,6 +2471,7 @@ function presentPlan(planText) {
     addPlanCard(planText,
       () => { // 批准
         pendingPlan = null;
+        hidePlanChip();
         syncAgentButtons();
         setPlanMode(false); // 批准后自动进入 ACT（与 Cline 一致）
         addMsg("assistant", "✅ **计划已批准**，开始执行。");
@@ -2316,7 +2482,8 @@ function presentPlan(planText) {
         toast("请在输入框写下修改意见，然后点发送");
         $("chatInput").focus();
       });
-    pendingPlan = { resolve: (ans) => { pendingPlan = null; syncAgentButtons(); backToRunning(); resolve(ans); } };
+    pendingPlan = { resolve: (ans) => { pendingPlan = null; hidePlanChip(); syncAgentButtons(); backToRunning(); resolve(ans); } };
+    showPlanChip(); // 常驻提示：计划在等你（P2-1，不再无痕挂起）
     syncAgentButtons(); // 挂起等审批：发送键可用（写修改意见直接发，不必先停止）
   });
 }
@@ -2602,6 +2769,24 @@ async function callLLM(messages, opts) {
   return normalizeLlmMessage(data);
 }
 
+/** 工具审批摘要（P2-1/M6）：工具名翻成人话 + 挑关键参数，别让用户对着裸 JSON 点允许 */
+function toolApprovalSummary(name, args) {
+  const A = args || {};
+  const labels = {
+    fs_list: "列出目录", fs_read: "读取文件", fs_write: "写入文件", fs_mkdir: "新建文件夹",
+    fs_delete: "删除文件", shell_run: "执行命令", plugin_install: "安装插件",
+    plugin_uninstall: "卸载插件", stlink_flash: "烧录固件", stlink_write: "写入设备",
+    "http.request": "联网请求", ask_user: "向你提问", present_plan: "提交计划",
+  };
+  const lines = ["AI 请求执行：" + (labels[name] || name)];
+  if (A.path) lines.push("路径：" + A.path);
+  if (A.command) lines.push("命令：" + A.command);
+  if (A.id) lines.push("标识：" + A.id);
+  if (A.url) lines.push("地址：" + A.url);
+  if (name === "fs_write" && A.content) lines.push("内容：约 " + String(A.content).length + " 字");
+  return lines.join("\n");
+}
+
 async function execTool(name, args) {
   try {
     // PLAN 模式硬拦截改造型工具（系统提示之外的第二道保险，与 Cline 一致）
@@ -2615,8 +2800,9 @@ async function execTool(name, args) {
       const _dangerList = ["fs_write", "fs_mkdir", "fs_delete", "shell_run", "plugin_install", "plugin_uninstall", "stlink_flash"];
       const _isDanger = _dangerList.includes(name);
       if (_approve === "each" || (_approve === "danger" && _isDanger)) {
+        // 审批信息人话化（P2-1/M6）：先给「干什么 + 关键参数」，原始 JSON 收在详情段
         const okToRun = await appConfirm(
-          "AI 请求执行工具：\n" + name + "\n\n参数：" + JSON.stringify(args || {}).slice(0, 400),
+          toolApprovalSummary(name, args) + "\n\n—— 详情（原始参数）——\n" + JSON.stringify(args || {}).slice(0, 400),
           { okText: "允许", cancelText: "拒绝", danger: _isDanger });
         if (!okToRun) return "❌ 用户拒绝了本次工具调用（" + name + "）。请勿重试同一操作，改用其他方式或询问用户。";
       }
@@ -2886,11 +3072,12 @@ async function agentLoop(userText, images) {
         // W2 兜底：正文与工具调用都为空时明确提示，不再让气泡永远停在「思考中…」
         thinking.innerHTML = mdRender("⚠️ *模型返回了空内容（本地模型可能只输出了思维链，或不支持工具调用协议）*");
       }
+      clampLongBubble(thinkingMsg); // 最终长回复同样折叠（P2-1：长文不再整屏刷）
 
       if (!msg.tool_calls || msg.tool_calls.length === 0) {
         break; // Agent 完成
       }
-      log.scrollTop = log.scrollHeight;
+      scrollChatBottom(); // 贴底才跟随：用户翻历史时执行过程不再抢滚动
 
       for (const tc of msg.tool_calls) {
         if (State.agentAbort) break;
@@ -2922,7 +3109,15 @@ async function agentLoop(userText, images) {
       try { thinking.innerHTML = mdRender((thinking.dataset.raw || "") + "\n\n---\n⛔ *[已手动停止]*"); } catch (err) {}
     } else {
       loopError = e;
-      addMsg("assistant", "❌ " + e.message, "error");
+      const errBubble = addMsg("assistant", "❌ " + e.message, "error");
+      // 错误带直达动作：让你去设置的错误给一键跳转，不再只靠文字指路（UX 改造 P1-1）
+      if (/设置 API|⚙.*设置|右上角/.test(e.message || "")) {
+        const go = document.createElement("button");
+        go.className = "errAction";
+        go.textContent = "⚙ 打开设置";
+        go.onclick = () => { try { $("btnSettings").click(); } catch (err) {} };
+        errBubble.appendChild(go);
+      }
       thinking.closest(".msg")?.remove();
     }
   } finally {
@@ -3048,13 +3243,13 @@ function updateCacheMeter() {
   if (!el) return;
   const r = cacheRate();
   if (r == null) {
-    el.textContent = "⚡ --";
+    el.textContent = "缓存 --"; // 去行话（P2-3）：⚡ 对不了解 prompt caching 的用户无意义
     el.style.color = "";
     el.title = "还没有数据：命中率来自接口返回的 usage（DeepSeek / OpenAI 兼容接口都有）";
     return;
   }
   const pct = Math.round(r * 100);
-  el.textContent = `⚡ ${pct}%`;
+  el.textContent = `缓存 ${pct}%`;
   el.style.color = pct >= 60 ? "var(--c-ok)" : (pct >= 20 ? "var(--c-warn)" : "var(--c-text-muted)");
   el.title = `提示缓存命中率 ${pct}%（命中 ${fmtTok(cacheStats.hit)} / 共 ${fmtTok(cacheStats.hit + cacheStats.miss)} tokens，${cacheStats.reqs} 次请求）`;
 }
@@ -3136,6 +3331,7 @@ function appDialog(opts) {
     const btns = $("appModalBtns");
     $("appModalTitle").textContent = o.title || "";
     $("appModalMsg").textContent = o.message || "";
+    $("appModalMsg").classList.remove("err"); // 清掉上一次校验的红字
     inp.classList.toggle("hidden", !o.input);
     inp.value = o.value || "";
     inp.placeholder = o.placeholder || "";
@@ -3147,9 +3343,22 @@ function appDialog(opts) {
     let settled = false;
     const finish = (ok) => {
       if (settled) return;
+      // 校验槽（UX 改造 P1-1）：validate 返回非空字符串 = 不关闭弹窗、原地红字提示。
+      // 修掉「空输入点确定 = 弹窗默默关掉、零反馈」的静默失败。
+      if (ok && typeof o.validate === "function") {
+        const err = o.validate(inp.value);
+        if (err) {
+          const msg = $("appModalMsg");
+          msg.textContent = String(err);
+          msg.classList.add("err");
+          try { inp.focus(); } catch (e) {}
+          return;
+        }
+      }
       settled = true;
       document.removeEventListener("keydown", onKey, true);
       modal.classList.add("hidden");
+      $("appModalMsg").classList.remove("err");
       resolve({ ok, value: inp.value });
     };
     btns.innerHTML = "";
@@ -3174,9 +3383,10 @@ function appDialog(opts) {
   });
 }
 
-/** 替代 window.prompt：取消/空串都返回 null */
-async function appPrompt(title, value, placeholder) {
-  const r = await appDialog({ title, input: true, value: value || "", placeholder: placeholder || "" });
+/** 替代 window.prompt：取消/空串都返回 null。opts.validate 可拦截空值（弹窗内红字提示，不关闭） */
+async function appPrompt(title, value, placeholder, opts) {
+  const r = await appDialog(Object.assign(
+    { title, input: true, value: value || "", placeholder: placeholder || "" }, opts || {}));
   if (!r.ok) return null;
   const v = String(r.value || "").trim();
   return v || null;
@@ -3983,17 +4193,26 @@ function initSettings() {
     $("settingsMsg").textContent = "已加载配置：" + c.name;
     $("settingsMsg").style.color = "var(--c-ok)";
   };
-  $("btnCfgDelete").onclick = () => {
+  $("btnCfgDelete").onclick = async () => {
     const i = parseInt($("cfgSavedSelect").value, 10);
     if (isNaN(i)) { $("settingsMsg").textContent = "先在下拉框选中要删除的配置"; $("settingsMsg").style.color = "var(--c-warn)"; return; }
     const slots = loadCfgSlots();
+    const name = slots[i] ? slots[i].name : "";
+    // 危险操作先确认（P1-2：孤零零的「删」按钮 → 带名字的确认）
+    if (!(await appConfirm("删除配置「" + name + "」？删掉后需要重新填写 API Key。", { danger: true, okText: "删除" }))) return;
     const gone = slots.splice(i, 1)[0];
     saveCfgSlots(slots);
     refreshCfgSlotSelect();
     $("settingsMsg").textContent = "已删除配置：" + (gone ? gone.name : "");
     $("settingsMsg").style.color = "var(--c-warn)";
   };
-  try { $("appVersion").textContent = "VCI 工作台 v" + AndroidBridge.getAppVersion(); } catch (e) {}
+  try {
+    const v = String(AndroidBridge.getAppVersion() || "");
+    // PC 桥返回的是桥自己的版本（如 0.14.b17-pc），别再冒充 App 版本号（P1-2 清理）
+    $("appVersion").textContent = /-pc/i.test(v)
+      ? "VCI 工作台 · PC 模式（桥 " + v + "）"
+      : "VCI 工作台 v" + v;
+  } catch (e) {}
 }
 
 // ---------- 面板拖拽 resize ----------
@@ -4043,6 +4262,115 @@ function makeSplitterRef(el, getSize, setSize, min, max, reverse = false, onDone
 
   el.addEventListener("mousedown", onDown);
   el.addEventListener("touchstart", onDown, { passive: false });
+}
+
+// ============================================================
+// 设置页 UX（P1-2）：五分区切换 / 搜索过滤 / ?气泡（长说明收纳）/
+// 温度滑条联动 / 参数预设 chip —— 全自绘，无原生控件
+// ============================================================
+function initSettingsUX() {
+  const box = $("settingsBox");
+  if (!box || box.__uxInit) return;
+  box.__uxInit = true;
+  const tabs = Array.from(box.querySelectorAll(".setTab"));
+  const secs = Array.from(box.querySelectorAll(".setSec"));
+  let curSec = "access";
+  const showSec = (name) => {
+    curSec = name;
+    tabs.forEach(t => t.classList.toggle("on", t.dataset.sec === name));
+    secs.forEach(s => {
+      s.classList.toggle("hidden", s.dataset.sec !== name);
+      // 恢复分区时必须把搜索藏起来的行一并放出来（否则清词后只剩上次命中的行）
+      s.querySelectorAll(".setRow").forEach(r => r.classList.remove("hidden"));
+    });
+  };
+  tabs.forEach(t => {
+    t.onclick = () => { const q = $("setSearch"); if (q) q.value = ""; showSec(t.dataset.sec); };
+  });
+
+  // 搜索：输入即过滤（VS Code 设置模式）。有词时跨分区平铺只留命中行，清词恢复原分区
+  const applySearch = (q) => {
+    q = (q || "").toLowerCase();
+    if (!q) { showSec(curSec); return; }
+    secs.forEach(sec => {
+      let hits = 0;
+      sec.querySelectorAll(":scope > .setRow").forEach(row => {
+        const hay = ((row.dataset.kw || "") + " " + (row.textContent || "")).toLowerCase();
+        const hit = hay.includes(q);
+        row.classList.toggle("hidden", !hit);
+        if (hit) hits++;
+      });
+      sec.classList.toggle("hidden", hits === 0);
+    });
+  };
+  const search = $("setSearch");
+  if (search) search.oninput = () => applySearch(search.value.trim());
+
+  // ?气泡：参数的长篇生活化例子收在这里，一点即看（红线：例子必须保留）
+  const tip = $("tipBubble");
+  box.addEventListener("click", (e) => {
+    const q = e.target && e.target.closest ? e.target.closest(".qBtn") : null;
+    if (q) {
+      e.preventDefault(); e.stopPropagation();
+      if (!tip) return;
+      if (!tip.classList.contains("hidden") && tip.dataset.for === q.dataset.tip) {
+        tip.classList.add("hidden"); return;
+      }
+      tip.textContent = q.dataset.tip || "";
+      tip.dataset.for = q.dataset.tip || "";
+      tip.classList.remove("hidden");
+      const r = q.getBoundingClientRect(), br = box.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(r.left - br.left - 8, Math.max(8, br.width - 316))) + "px";
+      tip.style.top = (r.bottom - br.top + 8) + "px";
+      return;
+    }
+    if (tip && !tip.classList.contains("hidden") && !tip.contains(e.target)) tip.classList.add("hidden");
+  });
+
+  // 温度：滑条 ↔ 数字框双向联动（粗调用滑条，精确值直接键入）
+  const range = $("cfgTempRange"), num = $("cfgTemperature");
+  if (range && num) {
+    num.addEventListener("input", () => {
+      const v = parseFloat(num.value);
+      if (!isNaN(v)) range.value = Math.max(0, Math.min(2, v));
+    });
+    range.addEventListener("input", () => {
+      num.value = range.value;
+      num.dispatchEvent(new Event("input"));
+    });
+    const v = parseFloat(num.value);
+    range.value = isNaN(v) ? 0.3 : v;
+  }
+
+  // 参数预设 chip（如上下文窗口 32k/64k/128k）：点 chip 写值，手改值回点亮 chip
+  box.querySelectorAll(".chipRow").forEach(cr => {
+    const input = $(cr.dataset.for);
+    if (!input) return;
+    const sync = () => cr.querySelectorAll(".pChip").forEach(c =>
+      c.classList.toggle("on", c.dataset.v === String(input.value).trim()));
+    cr.querySelectorAll(".pChip").forEach(c => {
+      c.onclick = () => {
+        input.value = c.dataset.v;
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("change"));
+        sync();
+      };
+    });
+    input.addEventListener("input", sync);
+    sync();
+  });
+}
+
+/** ai-account 的「AI 接入方式」按契约注入在 h3 后；打开设置时搬进「接入与模型」分区 */
+function relocateAcctSection() {
+  try {
+    const sec = document.querySelector('#settingsBox .setSec[data-sec="access"]');
+    if (!sec) return;
+    const acct = $("acctSettingsSection");
+    if (acct && acct.parentNode !== sec) sec.insertBefore(acct, sec.firstChild);
+    const hr = document.querySelector("#settingsBox hr.acctSep");
+    if (hr && hr.parentNode !== sec) sec.insertBefore(hr, acct && acct.parentNode === sec ? acct.nextSibling : sec.firstChild);
+  } catch (e) {}
 }
 
 function initSplitters() {
@@ -4785,28 +5113,41 @@ function injectWidthSliders() {
  * - 回调收到统一坐标点 {clientX, clientY, target}；拖拽松手后 350ms 内抑制 click 误触发
  */
 function longPressDrag(el, onStart, onMove, onEnd) {
-  let timer = null, armed = false, sx = 0, sy = 0, ctx = null, downTarget = null;
+  let timer = null, armed = false, started = false, sx = 0, sy = 0, ctx = null, downTarget = null;
   const norm = (e) => {
     const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
     return t ? { clientX: t.clientX, clientY: t.clientY, target: downTarget || el }
              : { clientX: e.clientX, clientY: e.clientY, target: downTarget || el };
   };
+  const suppressClick = () => {
+    el.__lpSuppress = true;
+    setTimeout(() => { el.__lpSuppress = false; }, 350);
+  };
   const onDown = (e) => {
     if (!e.touches && e.button !== 0) return;
     downTarget = e.target;
     const p = norm(e);
-    sx = p.clientX; sy = p.clientY; armed = false;
+    sx = p.clientX; sy = p.clientY; armed = false; started = false;
+    el.__menuOpen = false; // 新一轮按压：清掉上轮长按菜单标记
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      armed = true;
-      el.classList.add("menuDragSrc");
-      ctx = onStart({ clientX: sx, clientY: sy, target: downTarget });
-    }, 450);
+    // UX 改造 P1-3（修 H8 手势冲突）：450ms 只进入「可拖拽等待」，
+    // 真正起拖必须位移 >10px；原实现 450ms 直接出拖拽 ghost、500ms 长按菜单又叠上来。
+    timer = setTimeout(() => { armed = true; }, 450);
   };
   const onMoveEv = (e) => {
     const p = norm(e);
     if (!armed) {
       if (timer && Math.hypot(p.clientX - sx, p.clientY - sy) > 10) { clearTimeout(timer); timer = null; }
+      return;
+    }
+    if (!started) {
+      if (el.__menuOpen) return; // 长按菜单已弹出：手指再滑也不起拖（菜单优先）
+      if (Math.hypot(p.clientX - sx, p.clientY - sy) <= 10) return; // 位移阈值
+      started = true;
+      el.classList.add("menuDragSrc");
+      ctx = onStart({ clientX: sx, clientY: sy, target: downTarget });
+      onMove(p, ctx);
+      if (e.cancelable) e.preventDefault();
       return;
     }
     onMove(p, ctx);
@@ -4816,10 +5157,15 @@ function longPressDrag(el, onStart, onMove, onEnd) {
     clearTimeout(timer); timer = null;
     if (!armed) return;
     armed = false;
+    if (!started) {
+      // 长按够了但没位移：不是拖拽。若菜单没弹，抑制这次误 click（点了=打开文件）
+      if (!el.__menuOpen) suppressClick();
+      return;
+    }
+    started = false;
     el.classList.remove("menuDragSrc");
     onEnd(norm(e), ctx); ctx = null;
-    el.__lpSuppress = true; // 抑制拖拽松手后的 click 误触发
-    setTimeout(() => { el.__lpSuppress = false; }, 350);
+    suppressClick(); // 抑制拖拽松手后的 click 误触发
   };
   el.addEventListener("mousedown", onDown);
   el.addEventListener("touchstart", onDown, { passive: true });
@@ -5008,23 +5354,36 @@ function toggleFileMenu() {
   $("modMenu").classList.add("hidden");
   closeSkillsMcpPanels();
   menu.innerHTML = "";
-  // 第三项 true = 该菜单项会弹出独立面板，需要阻止冒泡（否则被全局「点面板外关闭」立刻收掉）
-  const items = [
-    ["📄 新建文件", () => $("btnNewFile").click()],
-    ["📁 新建文件夹", () => $("btnNewDir").click()],
-    ["💾 保存当前文件", () => saveCurrentFile()],
-    ["🔄 刷新目录", () => refreshTree()],
-    ["🗂 新建 / 打开项目", () => $("btnNewProject").click()],
-    ["👁 显示 / 隐藏文件模块", () => ModuleBus.toggle("files")],
-    ["💬 打开 AI 助手", () => ModuleBus.open("chat")],
-    ["🧠 技能（Skills）", () => toggleSkillsPanel(), true],
-    ["🔌 MCP 服务器", () => toggleMcpPanel(), true],
+  // UX 改造 P1-3：三段分组（文件 / 界面 / 扩展），不再是一锅烩的杂货铺。
+  // 每组第三项 true = 弹独立面板需阻止冒泡（否则被全局「点面板外关闭」立刻收掉）
+  const groups = [
+    ["文件", [
+      ["📄 新建文件", () => $("btnNewFile").click()],
+      ["📁 新建文件夹", () => $("btnNewDir").click()],
+      ["💾 保存当前文件", () => saveCurrentFile()],
+      ["🔄 刷新目录", () => refreshTree()],
+      ["🗂 新建 / 打开项目", () => $("btnNewProject").click()],
+    ]],
+    ["界面", [
+      ["👁 显示 / 隐藏文件模块", () => ModuleBus.toggle("files")],
+      ["💬 打开 AI 助手", () => ModuleBus.open("chat")],
+    ]],
+    ["扩展", [
+      ["🧠 技能（Skills）", () => toggleSkillsPanel(), true],
+      ["🔌 MCP 服务器", () => toggleMcpPanel(), true],
+    ]],
   ];
-  for (const [label, fn, stopProp] of items) {
-    const b = document.createElement("button");
-    b.textContent = label;
-    b.onclick = (ev) => { if (stopProp) ev.stopPropagation(); menu.classList.add("hidden"); fn(); };
-    menu.appendChild(b);
+  for (const [title, items] of groups) {
+    const h = document.createElement("div");
+    h.className = "fmGroup";
+    h.textContent = title;
+    menu.appendChild(h);
+    for (const [label, fn, stopProp] of items) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = (ev) => { if (stopProp) ev.stopPropagation(); menu.classList.add("hidden"); fn(); };
+      menu.appendChild(b);
+    }
   }
   menu.classList.remove("hidden");
   setTimeout(() => document.addEventListener("click", function h(ev) {
@@ -5055,6 +5414,15 @@ function bindEvents() {
     b.onclick = () => ModuleBus.close(b.dataset.modClose);
   });
   $("btnRefresh").onclick = refreshTree;
+  // 「⋯」更多操作入口（P2-2）：重命名/删除等不再只藏在长按手势里。
+  // 有当前文件就对它出菜单，否则对工作区根目录出菜单
+  $("btnFileMore").onclick = (e) => {
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    const cur = State.currentFile;
+    if (cur) showFileMenu(r.left, r.bottom + 6, cur, false);
+    else showFileMenu(r.left, r.bottom + 6, State.rootWorkspace, true);
+  };
   // 「免存」开关（文件浏览器顶部）：打开=切换文件不保存修改；关闭=默认切换自动保存
   const syncNoSaveBtn = () => {
     const off = localStorage.getItem("vci.noSaveOnSwitch") === "1";
@@ -5074,21 +5442,30 @@ function bindEvents() {
   $("btnRun").onclick = runCurrentFile;
 
   $("btnNewFile").onclick = async () => {
-    const name = await appPrompt("新建文件", "", "相对工作区的路径，如 myproject/index.html");
+    // 落点写进标题 + 空值拦截（UX 改造 P1-1/P1-3）
+    const name = await appPrompt("新建文件 · 将创建到 工作区根目录/", "", "文件名，如 index.html（可带子目录 a/b.txt）", {
+      validate: (v) => String(v || "").trim() ? "" : "文件名不能为空——请输入名字，或点「取消」",
+    });
     if (!name) return;
     const r = Bridge.fsWrite(State.workspace + "/" + name, "");
-    if (r.ok) { refreshTree(); openFile(State.workspace + "/" + name); }
+    if (r.ok) { refreshTree(); openFile(State.workspace + "/" + name); toast("已创建 " + name); }
     else toast(r.error);
   };
   $("btnNewDir").onclick = async () => {
-    const name = await appPrompt("新建文件夹", "", "相对工作区的路径，如 myproject");
+    const name = await appPrompt("新建文件夹 · 将创建到 工作区根目录/", "", "文件夹名（可带路径 a/b）", {
+      validate: (v) => String(v || "").trim() ? "" : "文件夹名不能为空——请输入名字，或点「取消」",
+    });
     if (!name) return;
     const r = Bridge.fsMkdir(State.workspace + "/" + name);
-    if (r.ok) refreshTree(); else toast(r.error);
+    if (r.ok) { refreshTree(); toast("已创建文件夹 " + name); } else toast(r.error);
   };
 
   // 项目切换 / 新建项目（可视化目录选择器，彻底替代系统 SAF 选择器）
-  $("projectSelect").onchange = () => switchProject($("projectSelect").value);
+  $("projectSelect").onchange = () => {
+    const v = $("projectSelect").value;
+    if (v === "__newProject__") { DirPicker.open(); refreshProjectList(); return; } // 哨兵项：直达新建/打开项目（P2-2）
+    switchProject(v);
+  };
   $("btnNewProject").onclick = () => DirPicker.open();
 
   const DirPicker = {
@@ -5307,7 +5684,16 @@ function bindEvents() {
 
   // 聊天发送（优先级：待回答的计划审批 > 待回答的 AI 提问 > 新任务）
   $("btnSend").onclick = async () => {
+    // 运行中该键已切成「停止」：点它（或按 Enter）= 中断任务（UX 改造 P1-1）
+    if ($("btnSend").classList.contains("asStop")) { abortAgent(); return; }
     let text = $("chatInput").value.trim();
+    // 空输入不再静默无反应：轻晃输入框 + 浮动提示（UX 改造 P1-1）
+    if (!text && !State.attachments.length) {
+      const row = $("chatInputRow");
+      row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
+      toast("先输入点内容（或添加附件）再发送");
+      return;
+    }
     let images = null;
     const mayHaveImage = State.attachments.length ||
       /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)(\?|#|\s|$)/i.test(text);
@@ -5423,6 +5809,7 @@ function bindEvents() {
     try { renderHwPerms(); } catch (e) { console.warn("hwperm", e); }
     try { renderUsbDevices(); } catch (e) { console.warn("usb", e); }
     try { renderStlinkBox(); } catch (e) { console.warn("stlink", e); }
+    try { relocateAcctSection(); } catch (e) {} // 接入方式区搬进「接入与模型」分区
     $("settingsModal").classList.remove("hidden");
   };
 
@@ -5651,6 +6038,10 @@ function bindEvents() {
     refreshPkgStatus();
   };
   $("btnCloseSettings").onclick = () => $("settingsModal").classList.add("hidden");
+  // 点背板关闭（P1-2 补齐关闭手势；配置改动经 saveLiveCfgFromForm 实时生效，关闭不丢）
+  $("settingsModal").onclick = (e) => {
+    if (e.target === $("settingsModal")) $("btnCloseSettings").click();
+  };
   $("btnSaveSettings").onclick = () => {
     saveLiveCfgFromForm();
     // 存档：同名覆盖，新名追加
@@ -5681,6 +6072,11 @@ function bindEvents() {
     closeSendModeMenu();
     closeColorWheel();
     closeAppSelect();
+    // 设置页与 ?气泡也吃 Esc（P1-2：补齐最常用的关闭手势）
+    const tipEl = $("tipBubble");
+    if (tipEl && !tipEl.classList.contains("hidden")) { tipEl.classList.add("hidden"); return; }
+    const sm = $("settingsModal");
+    if (sm && !sm.classList.contains("hidden")) $("btnCloseSettings").click();
   });
 
   // 缓存命中率：📊 展开整体明细
@@ -5696,6 +6092,25 @@ function bindEvents() {
     e.preventDefault();
     $("btnSend").click();
   });
+  // 回到底部按钮（P2-1）：贴底自动隐藏，翻历史时浮出
+  const jumpBtn = $("chatJump");
+  if (jumpBtn) {
+    $("chatLog").addEventListener("scroll", syncChatJump, { passive: true });
+    jumpBtn.onclick = () => {
+      const log = $("chatLog");
+      log.scrollTop = log.scrollHeight;
+      syncChatJump();
+    };
+  }
+  // 计划挂起 chip：点击跳到计划卡（P2-1）
+  const planChip = $("planChip");
+  if (planChip) {
+    planChip.onclick = () => {
+      const cards = document.querySelectorAll("#chatLog .planCard");
+      const last = cards[cards.length - 1];
+      if (last) last.scrollIntoView({ block: "center", behavior: "smooth" });
+    };
+  }
   // 点面板外关闭（面板内操作 / 取色器进行中不关，重复上面色盘的处理）
   document.addEventListener("click", (e) => {
     [["cachePanel", "btnCacheInfo"], ["sendModeMenu", "btnSendMode"], ["skillsPanel", null], ["mcpPanel", null]].forEach(([pid, bid]) => {
@@ -5930,6 +6345,7 @@ window.addEventListener("load", async () => {
   applyTheme(getTheme());  // 主题先落地，避免启动瞬间闪一下默认深蓝
   initEditor();
   initSettings();
+  initSettingsUX();
   syncSendModeBtn();       // 恢复上次的发送方式图标
   updateCacheMeter();      // 恢复累计的缓存命中率
   registerModules();       // 注册滑轨上的内置模块

@@ -46,10 +46,12 @@
     <div class="pane-head modHead" data-title="AI 助手">
       <span class="modTitle">AI 助手</span>
       <button id="btnNewChat" title="新对话">＋</button>
-      <button id="btnChatList" title="历史对话">☰</button>
+      <button id="btnChatList" title="历史对话">🕘</button>
     </div>
     <div class="modBody">
       <div id="chatLog"></div>
+      <!-- 回到底部（P2-1：翻历史时新消息不再抢滚动，靠它回来） -->
+      <button id="chatJump" class="hidden">回到底部 ↓</button>
       <div class="splitter h" id="divChat" title="拖动调整输入区高度"></div>
       <div id="planModeBar">
         <div class="planToggle">
@@ -58,9 +60,11 @@
         </div>
         <span class="planHint" id="planHint">计划模式：AI 只出计划，不执行操作</span>
         <span id="ctxMeter" title="记忆用量"></span>
-        <span id="cacheMeter" title="提示缓存命中率（命中越高越省越快）">⚡ --</span>
+        <span id="cacheMeter" title="提示缓存命中率（命中越高越省越快）——数字是命中百分比">缓存 --</span>
         <button id="btnCacheInfo" title="查看整体缓存命中情况">📊</button>
       </div>
+      <!-- 计划挂起常驻提示（P2-1：修“计划在等你却无痕”）；点击跳到计划卡 -->
+      <div id="planChip" class="hidden">📋 计划已生成 · 等你批准 —— 点此查看</div>
       <div id="chatInputRow">
         <div id="attachBar" class="hidden"></div>
         <textarea id="chatInput" placeholder="描述你想构建的东西，例如：用 Node.js 写一个待办事项后端 API，带前端页面"></textarea>
@@ -107,6 +111,7 @@
       <button id="btnNewFile" title="新建文件">+文</button>
       <button id="btnNewDir" title="新建文件夹">+夹</button>
       <button id="btnRefresh" title="刷新">⟳</button>
+      <button id="btnFileMore" title="更多操作：重命名 / 删除 / 复制等">⋯</button>
       <button class="modClose" data-mod-close="files" title="关闭模块">×</button>
     </div>
     <div class="modBody">
@@ -272,6 +277,7 @@
   <div id="attachBox">
     <h3>添加附件</h3>
     <p class="hint">所选内容会复制到当前项目 inbox/ 目录，发送时随消息带给 AI</p>
+    <p class="hint">💡 捷径：也可以直接把图片路径（如 /sdcard/DCIM/a.jpg）写进输入框随消息发送，无需走这里</p>
     <button id="btnAttachImage" class="bigBtn">🖼 相册选图片</button>
     <button id="btnAttachCamera" class="bigBtn">📷 拍照</button>
     <button id="btnAttachFile" class="bigBtn">📄 文件管理器选文件</button>
@@ -279,113 +285,188 @@
   </div>
 </div>
 
-<!-- AI 设置弹窗 -->
+<!-- AI 设置弹窗（UX 改造 P1-2：五分区 + 搜索 + 底部常驻操作条。
+     所有 ID 原样保留——env-guard / ai-account / ai-models 按 ID 或 h3/pkgStatusCard 锚点注入。 -->
 <div id="settingsModal" class="hidden">
   <div id="settingsBox">
     <h3>AI 服务设置</h3>
-    <label>已存配置（点「保存」自动存档；选中即整套加载，无需重输 Key）</label>
-    <div class="row" id="cfgSavedRow">
-      <select id="cfgSavedSelect"></select>
-      <button id="btnCfgDelete" title="删除选中的已存配置">删</button>
+    <div class="setSearchRow">
+      <input id="setSearch" type="search" placeholder="🔍 搜索设置（如：温度、超时、USB、清理）" spellcheck="false" autocomplete="off">
     </div>
-    <label>服务商（预设）</label>
-    <select id="presetSelect"></select>
-    <label>API 地址 (Base URL)</label>
-    <input id="cfgBaseUrl" placeholder="https://api.deepseek.com">
-    <label>API Key</label>
-    <input id="cfgApiKey" type="password" placeholder="sk-...">
-    <label>模型</label>
-    <input id="cfgModel" placeholder="deepseek-chat">
-    <label style="margin-top:6px;">视觉能力（只有多模态模型才能"看到"图片；不确定就点右侧自检）</label>
-    <div class="row" style="align-items:center;">
-      <label style="font-size:12px;flex:1;display:flex;align-items:center;gap:6px;margin:0;">
-        <input type="checkbox" id="cfgVision" style="width:auto;">
-        当前模型支持图片输入（多模态 / 视觉）
-      </label>
-      <button id="btnVisionTest">测试视觉能力</button>
+    <div class="setNav" id="setNav">
+      <button type="button" class="setTab on" data-sec="access">接入与模型</button>
+      <button type="button" class="setTab" data-sec="params">参数与审批</button>
+      <button type="button" class="setTab" data-sec="term">终端与环境</button>
+      <button type="button" class="setTab" data-sec="hw">硬件与烧录</button>
+      <button type="button" class="setTab" data-sec="maint">维护</button>
     </div>
-    <div id="visionTestMsg" class="hint"></div>
-    <label style="margin-top:6px;">模型参数（仿 Cline：温度 / 上下文窗口 / 最大输出）</label>
-    <div class="row" id="cfgModelParams">
-      <div class="cfgParam">
-        <span>温度 (0~2)</span>
-        <input id="cfgTemperature" type="number" min="0" max="2" step="0.1" placeholder="0.3">
+    <div class="setBody" id="setBody">
+
+      <section class="setSec" data-sec="access">
+        <div class="setRow" data-kw="已存配置 存档 配置档 saved">
+          <label>已存配置 <i class="setDesc">点「保存」自动存档；选中即整套加载</i></label>
+          <div class="row" id="cfgSavedRow">
+            <select id="cfgSavedSelect"></select>
+            <button id="btnCfgDelete" title="删除选中的已存配置">删除</button>
+          </div>
+        </div>
+        <div class="setRow" data-kw="服务商 预设 厂商 provider preset deepseek">
+          <label>服务商（预设）</label>
+          <select id="presetSelect"></select>
+        </div>
+        <div class="setRow" data-kw="API 地址 base url 接口地址 endpoint">
+          <label>API 地址 (Base URL)</label>
+          <input id="cfgBaseUrl" placeholder="https://api.deepseek.com">
+        </div>
+        <div class="setRow" data-kw="API Key 密钥 token key">
+          <label>API Key</label>
+          <input id="cfgApiKey" type="password" placeholder="sk-...">
+        </div>
+        <div class="setRow" data-kw="模型 model chat">
+          <label>模型</label>
+          <input id="cfgModel" placeholder="deepseek-chat">
+        </div>
+        <div class="setRow" data-kw="视觉 多模态 图片 vision 图片输入">
+          <label>视觉能力 <i class="setDesc">只有多模态模型能“看到”图片；不确定就点右侧自检</i></label>
+          <div class="row" style="align-items:center;">
+            <label style="font-size:12px;flex:1;display:flex;align-items:center;gap:6px;margin:0;">
+              <input type="checkbox" id="cfgVision" style="width:auto;">
+              当前模型支持图片输入（多模态 / 视觉）
+            </label>
+            <button id="btnVisionTest">测试视觉能力</button>
+          </div>
+          <div id="visionTestMsg" class="hint"></div>
+        </div>
+      </section>
+
+      <section class="setSec hidden" data-sec="params">
+        <div class="setRow" data-kw="温度 temperature 发散 creative">
+          <label>温度 (0~2) <button type="button" class="qBtn" data-tip="温度：越低回答越稳、越高越发散。生活化例子：像说话的“一本正经”程度——0.3 是开会汇报腔，1.0 是头脑风暴腔。写代码常用 0.2~0.7。">?</button></label>
+          <div class="tempPair">
+            <input id="cfgTempRange" type="range" min="0" max="2" step="0.05" aria-label="温度滑条">
+            <input id="cfgTemperature" type="number" min="0" max="2" step="0.05" placeholder="0.3">
+          </div>
+        </div>
+        <div class="setRow" data-kw="上下文 context window tokens 窗口">
+          <label>上下文窗口 (tokens) <button type="button" class="qBtn" data-tip="上下文窗口：模型一次能“记住”的最大字数。生活化例子：像办公桌桌面大小——64000 ≈ 桌上能摊开 100 页材料；摊不下早期内容就会被挤出去忘掉。本地小模型调小，云端默认即可。">?</button></label>
+          <div class="chipRow" data-for="cfgContextWindow">
+            <button type="button" class="pChip" data-v="32000">32k</button>
+            <button type="button" class="pChip" data-v="64000">64k</button>
+            <button type="button" class="pChip" data-v="128000">128k</button>
+          </div>
+          <input id="cfgContextWindow" type="number" min="8000" step="1000" placeholder="64000">
+        </div>
+        <div class="setRow" data-kw="最大输出 max tokens 回复长度">
+          <label>最大输出 tokens <button type="button" class="qBtn" data-tip="最大输出：单次回复最多写多少字。生活化例子：像让助理交报告的页数上限——留空=不限；设太小，长代码会写到一半被掐断。">?</button></label>
+          <input id="cfgMaxTokens" type="number" min="256" step="256" placeholder="留空不限">
+        </div>
+        <div class="setRow" data-kw="轮数 rounds 单任务 循环 上限">
+          <label>单任务轮数上限 <button type="button" class="qBtn" data-tip="单任务轮数上限：AI 干活是「想一步 → 做一步」的循环，每「思考一次 + 执行一批操作」算 1 轮，到上限会弹窗问你要不要继续，不会卡死。生活化例子：就像你请保洁阿姨打扫屋子，约好「每收拾完一个区域就汇报一次，最多汇报 40 次」——防止她闷头干到天黑（防止 AI 死循环空烧费用）；汇报满 40 次她停下来问「还继续吗？」，你点头她才接着干。调大适合长任务，调小更省 token。">?</button></label>
+          <input id="cfgMaxRounds" type="number" min="5" step="5" placeholder="40">
+        </div>
+        <div class="setRow" data-kw="超时 timeout 请求 等待 秒">
+          <label>请求超时 (秒) <button type="button" class="qBtn" data-tip="请求超时：等模型回答的最长时间。生活化例子：像等公交，超过这个点儿没来就当它脱班了（报错而不是干等）。本地模型（如 MNN）思考慢、首包要几分钟，建议调大；云端 API 快，默认值即可。">?</button></label>
+          <input id="cfgReqTimeout" type="number" min="30" step="30" placeholder="600">
+        </div>
+        <div class="setRow" data-kw="预算 预估 token 花费 cost">
+          <div id="cfgBudgetHint" class="hint"></div>
+        </div>
+        <div class="setRow" data-kw="审批 工具确认 approval 危险 auto each danger">
+          <label>AI 工具调用审批 <i class="setDesc">默认不打断（全自动），保持旧行为</i></label>
+          <select id="cfgToolApproval">
+            <option value="auto">全自动（不打断）</option>
+            <option value="danger">写删文件 / 跑命令 / 装插件 时确认</option>
+            <option value="each">每次工具调用都确认</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="setSec hidden" data-sec="term">
+        <div class="setRow" data-kw="终端 环境 诊断 安装 系统设置 termux env">
+          <div class="row" style="flex-wrap:wrap;">
+            <button id="btnDiag">诊断终端环境</button>
+            <button id="btnInstallEnv2">安装终端环境</button>
+            <button id="btnTermuxSettings">App 系统设置</button>
+          </div>
+        </div>
+        <div class="setRow" data-kw="proot 实验 apt dpkg root 伪装">
+          <label><b>实验性 proot 模式</b> <i class="setDesc">重启终端环境后生效；开启后 apt/dpkg 可工作，不保证所有机型正常</i></label>
+          <div class="row" style="align-items:center;">
+            <span class="setSpacer"></span>
+            <label class="switch" style="flex-shrink:0;">
+              <input type="checkbox" id="toggleProot">
+              <span class="slider round"></span>
+            </label>
+          </div>
+        </div>
+        <div class="setRow" data-kw="伪装 root uid0 uid=0 proot">
+          <label>proot 下伪装 root（uid=0） <i class="setDesc">Termux 版 apt/dpkg 拒绝以 root 运行，开启后 apt 会不可用；只在确实需要 uid=0 时开</i></label>
+          <div class="row" style="align-items:center;">
+            <span class="setSpacer"></span>
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px;margin:0;">
+              <input type="checkbox" id="toggleProotFakeRoot" style="width:auto;">
+              启用
+            </label>
+          </div>
+        </div>
+        <div class="setRow" data-kw="包管理 已装包 vci-pkg 备份 恢复 pkg">
+          <label>已安装的包与包管理状态</label>
+          <div id="pkgStatusCard" style="font-size:12px;background:var(--c-bg);border-radius:8px;padding:8px 12px;color:var(--c-text);line-height:1.7;"></div>
+        </div>
+      </section>
+
+      <section class="setSec hidden" data-sec="hw">
+        <div class="setRow" data-kw="所有文件 访问 权限 storage 全量文件">
+          <label>文件访问权限</label>
+          <div class="row">
+            <button id="btnAllFilesAccess">📂 所有文件访问：检查中…</button>
+          </div>
+        </div>
+        <div class="setRow" data-kw="硬件权限 摄像头 麦克风 定位 camera mic location 插件">
+          <label>硬件权限 <i class="setDesc">插件开发按需开启；开启后插件直接用 Web API</i></label>
+          <div id="hwPermList"></div>
+        </div>
+        <div class="setRow" data-kw="USB 烧录器 ST-Link USB-TTL openocd 串口">
+          <label>USB 烧录器 <i class="setDesc">授权并「打开」后，终端内经 $VCI_USB_DEV 访问设备</i></label>
+          <div id="usbDevList"></div>
+        </div>
+        <div class="setRow" data-kw="STM32 烧录 ST-Link 固件 hex bin flash">
+          <label>STM32 烧录 <i class="setDesc">ST-Link 原生直烧 · 无需终端环境 · 支持 STM32F4 · .hex/.bin</i></label>
+          <div id="stlinkBox"></div>
+        </div>
+      </section>
+
+      <section class="setSec hidden" data-sec="maint">
+        <div class="setRow" data-kw="超级岛 通知 进度 超级岛 focus 通知权限">
+          <div class="row" style="flex-wrap:wrap;">
+            <button id="btnFocusDiag">🏝 测试超级岛</button>
+            <button id="btnNotifSettings">通知权限设置</button>
+          </div>
+        </div>
+        <div class="setRow" data-kw="清理 垃圾 磁盘 空间 clean junk">
+          <div class="row">
+            <button id="btnCleanJunk">🧹 清理垃圾文件</button>
+          </div>
+        </div>
+        <div class="setRow" data-kw="版本 version 关于 update">
+          <div id="appVersion"></div>
+        </div>
+        <div class="setRow" data-kw="提示 工具调用 function calling 模型要求">
+          <p class="hint">需选择支持「工具调用 (function calling)」的模型，Agent 才能自动读写文件、执行命令。</p>
+          <p class="hint">技能（Skills）与 MCP 服务器设置在左上角 ☰ 菜单里。</p>
+        </div>
+      </section>
+
+    </div>
+    <div id="setStickyBar">
+      <div id="settingsMsg"></div>
+      <div class="setStickyBtns">
+        <button id="btnSaveSettings">保存</button>
+        <button id="btnTestConn">测试连接</button>
+        <button id="btnCloseSettings">关闭</button>
       </div>
-      <div class="cfgParam">
-        <span>上下文窗口 (tokens)</span>
-        <input id="cfgContextWindow" type="number" min="8000" step="1000" placeholder="64000">
-      </div>
-      <div class="cfgParam">
-        <span>最大输出 tokens</span>
-        <input id="cfgMaxTokens" type="number" min="256" step="256" placeholder="留空不限">
-      </div>
-      <div class="cfgParam">
-        <span>单任务轮数上限</span>
-        <input id="cfgMaxRounds" type="number" min="5" step="5" placeholder="40">
-      </div>
-      <div class="cfgParam">
-        <span>请求超时 (秒)</span>
-        <input id="cfgReqTimeout" type="number" min="30" step="30" placeholder="600">
-      </div>
     </div>
-    <div class="hint">请求超时：等模型回答的最长时间。生活化例子：像等公交，超过这个点儿没来就当它脱班了（报错而不是干等）。本地模型（如 MNN）思考慢、首包要几分钟，建议调大；云端 API 快，默认值即可。</div>
-    <div class="hint">单任务轮数上限：AI 干活是「想一步 → 做一步」的循环，每「思考一次 + 执行一批操作」算 1 轮。达到上限时会弹窗问你要不要继续，不会直接卡死。生活化例子：就像你请保洁阿姨打扫屋子，约好「每收拾完一个区域就汇报一次，最多汇报 40 次」——防止她闷头干到天黑（防止 AI 陷入死循环空烧费用）；汇报满 40 次她会停下来问「还继续吗？」，你点头她才接着干。调大适合长任务，调小更省 token。</div>
-    <div id="cfgBudgetHint" class="hint"></div>
-    <label style="margin-top:8px;">AI 工具调用审批（v0.20 新增 · 默认不打断，保持旧行为）</label>
-    <select id="cfgToolApproval">
-      <option value="auto">全自动（不打断）</option>
-      <option value="danger">写删文件 / 跑命令 / 装插件 时确认</option>
-      <option value="each">每次工具调用都确认</option>
-    </select>
-    <div class="row">
-      <button id="btnSaveSettings">保存</button>
-      <button id="btnTestConn">测试连接</button>
-      <button id="btnCloseSettings">关闭</button>
-    </div>
-    <div class="row">
-      <button id="btnDiag">诊断终端环境</button>
-      <button id="btnInstallEnv2">安装终端环境</button>
-      <button id="btnTermuxSettings">App 系统设置</button>
-    </div>
-    <div class="row">
-      <button id="btnFocusDiag">🏝 测试超级岛</button>
-      <button id="btnNotifSettings">通知权限设置</button>
-    </div>
-    <div class="row">
-      <button id="btnCleanJunk">🧹 清理垃圾文件</button>
-    </div>
-    <div class="row">
-      <button id="btnAllFilesAccess">📂 所有文件访问：检查中…</button>
-    </div>
-    <label style="margin-top:10px;">硬件权限（插件开发按需开启；摄像头/麦克风/定位开启后插件直接用 Web API）</label>
-    <div id="hwPermList"></div>
-    <label style="margin-top:10px;">USB 烧录器（ST-Link / USB-TTL；授权并「打开」后，终端内经 $VCI_USB_DEV 访问设备，openocd 等工具可直接用）</label>
-    <div id="usbDevList"></div>
-    <label style="margin-top:10px;">STM32 烧录（ST-Link 原生直烧 · 无需终端环境 · 支持 STM32F4 · .hex/.bin 固件）</label>
-    <div id="stlinkBox"></div>
-    <div class="row" style="align-items:center;margin-top:10px;">
-      <label style="font-size:13px;flex:1;">
-        <b>实验性 proot 模式</b>（重启终端环境后生效）
-        <span style="display:block;font-size:11px;color:var(--c-text-dim);">开启后 apt/dpkg 可工作；不保证所有机型正常，异常请关闭</span>
-      </label>
-      <label class="switch" style="flex-shrink:0;">
-        <input type="checkbox" id="toggleProot">
-        <span class="slider round"></span>
-      </label>
-    </div>
-    <div class="row" style="align-items:center;margin-top:6px;">
-      <label style="font-size:12px;flex:1;display:flex;align-items:center;gap:6px;margin:0;line-height:1.4;">
-        <input type="checkbox" id="toggleProotFakeRoot" style="width:auto;flex:none;">
-        <span>proot 下伪装 root（uid=0）
-          <span style="display:block;font-size:11px;color:var(--c-text-muted);">注意：Termux 版 apt/dpkg 拒绝以 root 运行，开启伪装后 apt 会不可用；只在确实需要 uid=0 时开</span>
-        </span>
-      </label>
-    </div>
-    <div id="pkgStatusCard" style="margin-top:10px;font-size:12px;background:var(--c-bg);border-radius:8px;padding:8px 12px;color:var(--c-text);line-height:1.7;"></div>
-    <div id="settingsMsg"></div>
-    <div id="appVersion"></div>
-    <p class="hint">提示：需选择支持「工具调用 (function calling)」的模型，Agent 才能自动读写文件、执行命令。</p>
-    <p class="hint">技能（Skills）与 MCP 服务器设置已移到左上角 ☰ 菜单里。</p>
+    <div id="tipBubble" class="hidden"></div>
   </div>
 </div>
 

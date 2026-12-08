@@ -288,7 +288,13 @@
       const list = out.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
         const p = l.split(/\s+/);
         return { name: p[0] || "", version: p[1] || "", deps: p[2] || "-" };
-      }).filter(x => x.name && !x.name.startsWith("__"));
+      }).filter(x => {
+        // 包名只可能是 ASCII 标识符：PC 桥编码错乱产生的乱码（����）在这里直接滤掉（P1-2 乱码清洗）
+        if (!x.name || x.name.startsWith("__")) return false;
+        if (!/^[A-Za-z0-9][A-Za-z0-9.+:_-]*$/.test(x.name)) return false;
+        if (x.version && !/^[\w.+:~-]*$/.test(x.version)) x.version = "";
+        return true;
+      });
       return { ok: true, list: list };
     } catch (e) {
       return { ok: false, list: [], error: String(e.message || e) };
@@ -443,7 +449,9 @@
       '<div id="envguardMsg" class="hint"></div>';
     // 放在「包管理状态卡」下面，语义聚合
     const anchor = el("pkgStatusCard");
-    if (anchor && anchor.parentNode === box && anchor.nextSibling) box.insertBefore(w, anchor.nextSibling);
+    // 设置页改五分区后 pkgStatusCard 不再是 settingsBox 的直接子节点：
+    // 以 anchor 自己的父容器为准插入（挂点 ID 不变，只换容器 —— P1-2 适配）
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(w, anchor.nextSibling);
     else box.appendChild(w);
 
     el("envguardBackup").onclick = (e) => { e.stopPropagation(); backupNow(); };
