@@ -4,7 +4,8 @@
  * 两套风格并列，**各自都能调色**：
  *   ① 经典    —— 原来的三套主题（深蓝/高对比/纯白）+ 「自定义编辑器配色」
  *                 配色存在 app.js 的 vci.customColors 里，逻辑完全没动。
- *   ② 液态玻璃 —— 半透明玻璃面板 + 彩色极光背景 + 高光描边。
+ *   ② 液态玻璃 —— iOS 27 质感的真透明玻璃：浮动玻璃条顶栏 + 镜面边缘
+ *                 高光 + 染色玻璃主按钮 + 彩色极光背景（VCI-GLASS 分支重做）。
  *                 配色存在本模块的 vcix.glassColors.v1 里。
  * 两套的配色互不干扰：切过去再回来，各自的颜色都还在。
  *
@@ -28,7 +29,7 @@
   const SKINS = {
     liquid: {
       name: "液态玻璃",
-      sub: "半透明面板 + 极光背景",
+      sub: "iOS 27 质感 · 浮动玻璃条",
       baseTheme: "dark-blue",
       cmTheme: "vcix-liquid",
       colorScheme: "dark",
@@ -202,7 +203,7 @@
     return '<div class="tpTitle">界面风格 · 点一下切换</div>' +
       '<div class="styleGrid">' +
         card("classic", "经典", "三套主题 + 自定义配色", !on) +
-        card("liquid", "液态玻璃", "半透明面板 + 极光背景", on) +
+        card("liquid", "液态玻璃", "iOS 27 质感 · 浮动玻璃条", on) +
       '</div>' +
       '<div class="skinHint">' + (on
         ? "当前是液态玻璃：下方可调极光与玻璃颜色。"

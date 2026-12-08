@@ -117,11 +117,11 @@ window.VCI_CAPABILITIES_DOC = `## 工作台能力全册（本机全部功能与�
 ### 11. 界面风格与配色（0.24 起：经典 / 液态玻璃，两套各自可调色）
 - 入口：顶栏「保存」左侧的 🎨 按钮。面板顶部是**风格开关**（点卡片切换），下面是**当前风格的配色区**。
 - **经典**：三套预设主题（深蓝／高对比黑+浅蓝／纯白）+「自定义编辑器配色」（编辑区底色/面板侧栏/文字/强调色，各带取色圆盘），可「应用自定义」「保存自定义」（另存为配色方案）。配色存 localStorage 的 vci.customColors。
-- **液态玻璃**：半透明磨砂面板 + 彩色极光背景 + 高光描边。可调：极光·主色/辅色/三色、玻璃底色、强调色。配色存 vcix.glassColors.v1。
+- **液态玻璃**：按 Apple iOS 27 HIG 重做的真透明玻璃——浮动玻璃条顶栏、镜面边缘高光、染色玻璃主按钮、流动极光背景（玻璃要折射的光源）。可调：极光·主色/辅色/三色、玻璃底色、强调色。配色存 vcix.glassColors.v1。
 - 两套配色**互不干扰**（各自记各自的值，切过去再切回来都还在）。面板只显示当前风格那套配色控件。
 - **玻璃底色的明暗会影响文字**：选浅色玻璃底时文字自动转深色，避免白底白字；面板会显示当前是「浅色文字/深色文字」。
 - 程序化切换（供插件/脚本用）：VCIX_SKIN.set("liquid") 切玻璃、VCIX_SKIN.set("") 切回经典（记 off，不会刷新后又跳回玻璃）、VCIX_SKIN.setGlassColors({accent:"#ff6b9d"}) 改玻璃配色、VCIX_SKIN.resetGlassColors() 恢复默认。
-- 液态玻璃依赖 backdrop-filter（GPU 合成）。若在低端设备上觉得卡，改 vcix-skins.css 里的 blur(22px) 降档即可（改一处全局生效）；不支持 backdrop-filter 的老 WebView 会自动改用更实底色，功能不受影响。
+- 液态玻璃依赖 backdrop-filter（GPU 合成）。若在低端设备上觉得卡，改 vcix-skins.css 里的 --lg-blur（默认 blur(32px) saturate(190%)）降档即可（改一处全局生效）；不支持 backdrop-filter 的老 WebView 会自动改用更实底色，功能不受影响。
 
 ### 11.5 相机拍照（0.31 起，原生桥）
 - **两条通道**：① 插件走 VCI.call('camera.takePhoto') / VCI.call('camera.status')；② 聊天附件栏「📷 拍照」按钮走同一条链。都调**手机自带相机 App**（Intent + EXTRA_OUTPUT），不经 Camera2——跨机型最稳，小米相机 HAL 由小米自己适配。
