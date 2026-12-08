@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-12-08 · VCI-GLASS 合并主线，0.32.0 版本就位（versionCode 97）
+
+- **决定**：`VCI-GLASS` 分支（iOS 27 玻璃重做 + UX 全面改造）合并回 main，主线升
+  **0.32.0 / versionCode 97**（按 A.B.C 规则 B 段 +1，属"完善"）。
+- **关键回改**：合并时把 `applicationId` 从 `com.vci.mobileide.glass` 改回 `com.vci.mobileide`
+  —— GLASS 的独立签名与 `.glass` 包名只属于实验分支，主线必须保持原包名，老用户覆盖升级不受影响。
+- **GLASS 分支保留**作 UI 实验场地；其预发布产物（UI/UX 自然数编号）：
+  `v0.31.0-glass`（资产 `-1`，iOS27 玻璃重做）、`v0.31.0-glass-2`（资产 `-2`，UX 全面改造）。
+- 主线工程 `260914_V0.20` 同步本次前端改动（www + 混淆资产 + 版本号）并构建 0.32.0 主包。
+
+---
+
 ## 2026-12-08 · 0.31.0 正式发布（versionCode 96）
 
 - Release：[VCI 工作台 v0.31.0 · 插件相机原生桥](https://github.com/LiuBaiPang/VCI/releases/tag/v0.31.0)

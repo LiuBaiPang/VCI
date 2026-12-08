@@ -15,16 +15,13 @@ android {
     compileSdk 34
 
     defaultConfig {
-        // VCI-GLASS 分支：包名加 .glass 后缀 + 独立签名（../.build-env/keystore/ 的 vci-glass）。
-        // Android 硬规则：同包名不同签名装不到一起，要与主包同机共存必须「签名不同 + 包名不同」双改。
-        // versionCode/versionName 保持与主分支一致（96 / 0.31.0）——不同包名下版本号互不影响。
-        applicationId "com.vci.mobileide.glass"
+        applicationId "com.vci.mobileide"
         minSdk 26
         // 必须为 28：Android 10+ 禁止 targetSdk≥29 的 App 执行应用数据目录下的文件（SELinux execmod 限制），
         // 内置 Linux 环境需要从私有目录 exec bash。Termux 官方同样因此保持 targetSdk 28。
         targetSdk 28
-        versionCode 96
-        versionName "0.31.0"
+        versionCode 97
+        versionName "0.32.0"
     }
 
     signingConfigs {
