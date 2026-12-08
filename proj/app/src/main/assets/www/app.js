@@ -826,6 +826,19 @@ function saveChat() {
   updateCtxMeter(); // 存档后刷新 🧠 指示
 }
 
+/**
+ * 节流版存档（v0.33）：任务过程中每轮/每个工具结果都调一次，避免整轮成果压到任务结束才落盘。
+ * 背景：saveChat() 原本只在 agentLoop 收尾调一次，退后台被系统杀进程时本轮输出全部丢失。
+ * 最小间隔 2s —— 既把丢失窗口压到 2 秒内，又不会因为每步都写盘而在主线程上卡顿。
+ */
+let _lastSaveAt = 0;
+function saveChatThrottled(minGapMs) {
+  const now = Date.now();
+  if (now - _lastSaveAt < (minGapMs || 2000)) return;
+  _lastSaveAt = now;
+  saveChat();
+}
+
 /** 旧版单会话 .vci/chat.json → 迁移为 chats 目录会话；返回是否发生了迁移 */
 function migrateLegacyChat() {
   const idx = loadSessionIndex();
@@ -2116,24 +2129,40 @@ function syncChatJump() {
   jump.classList.toggle("hidden", atBottom);
 }
 
-/** 长消息折叠（P2-1）：超阈值收起 + 展开/收起按钮；幂等，可对同一气泡重复调用 */
-function clampLongBubble(div) {
+/**
+ * 长消息折叠（P2-1；v0.33 加阈值参数）：超阈值收起 + 展开/收起按钮；幂等，可对同一气泡重复调用。
+ *
+ * threshold 决定"多长算长"：
+ *  - 默认 560px —— 最终正文，允许多看几行再决定展开；
+ *  - 传更小值（如 150）—— Agent 每轮的「思考/执行」气泡，收得更紧，避免长篇大段一下刷满屏。
+ * 收起高度用内联 max-height 覆盖 CSS 里写死的 560px，否则低阈值只加类不生效。
+ */
+function clampLongBubble(div, threshold) {
   try {
-    if (!div || div.dataset.clampDone) return;
+    if (!div) return;
+    const limit = threshold || 560;
     const b = div.querySelector(":scope > .bubble");
     if (!b) return;
-    if (b.scrollHeight <= 560) return;
-    div.dataset.clampDone = "1";
-    b.classList.add("clamped");
-    const btn = document.createElement("button");
-    btn.className = "expandBtn";
-    btn.textContent = "展开全文 ▾";
-    btn.onclick = () => {
-      const clamped = b.classList.toggle("clamped");
-      btn.textContent = clamped ? "展开全文 ▾" : "收起 ▴";
-      if (clamped) b.scrollIntoView({ block: "nearest" });
-    };
-    div.appendChild(btn);
+    const need = b.scrollHeight > limit;
+    let btn = div.querySelector(":scope > .expandBtn");
+    if (!need && !btn) return;              // 短内容且没按钮 → 无需处理
+    if (need) {
+      b.classList.add("clamped");
+      b.style.maxHeight = limit + "px";
+    }
+    if (!btn) {
+      div.dataset.clampDone = "1";
+      btn = document.createElement("button");
+      btn.className = "expandBtn";
+      btn.onclick = () => {
+        const clamped = b.classList.toggle("clamped");
+        b.style.maxHeight = clamped ? limit + "px" : "";
+        btn.textContent = clamped ? "展开全文 ▾" : "收起 ▴";
+        if (clamped) b.scrollIntoView({ block: "nearest" });
+      };
+      div.appendChild(btn);
+    }
+    btn.textContent = b.classList.contains("clamped") ? "展开全文 ▾" : "收起 ▴";
   } catch (e) {}
 }
 
@@ -2994,6 +3023,7 @@ async function agentLoop(userText, images) {
     ? { role: "user", content: [{ type: "text", text: userText },
         ...images.map(im => ({ type: "image_url", image_url: { url: im.dataUrl } }))] }
     : { role: "user", content: userText });
+  saveChat(); // 立刻落盘：任务刚开始就被杀，至少用户的提问不丢
 
   let thinking = addMsg("assistant", "思考中…");
   let thinkingMsg = thinking.closest(".msg");
@@ -3059,6 +3089,7 @@ async function agentLoop(userText, images) {
 
       State.chatHistory.push(msg);
       updateCtxMeter(); // 每轮刷新 🧠 指示
+      saveChatThrottled(); // 每轮落盘（节流 2s）：中途被杀只丢当前这轮，不再丢整个任务
 
       // 关键：每轮回复独立成泡（修复旧版单泡复用导致前轮蓝色文本被覆盖消失），
       // 本轮气泡定格为历史，工具块在其后追加，不再被后轮内容替换
@@ -3072,11 +3103,12 @@ async function agentLoop(userText, images) {
         // W2 兜底：正文与工具调用都为空时明确提示，不再让气泡永远停在「思考中…」
         thinking.innerHTML = mdRender("⚠️ *模型返回了空内容（本地模型可能只输出了思维链，或不支持工具调用协议）*");
       }
-      clampLongBubble(thinkingMsg); // 最终长回复同样折叠（P2-1：长文不再整屏刷）
+      const isFinal = !msg.tool_calls || msg.tool_calls.length === 0;
+      // 思考/执行轮次收得紧（150px ≈ 三行），最终正文仍留 560px：
+      // 过程不长篇大段刷屏，答案本身还能多看几行再决定展开
+      clampLongBubble(thinkingMsg, isFinal ? 560 : 150);
 
-      if (!msg.tool_calls || msg.tool_calls.length === 0) {
-        break; // Agent 完成
-      }
+      if (isFinal) break; // Agent 完成
       scrollChatBottom(); // 贴底才跟随：用户翻历史时执行过程不再抢滚动
 
       for (const tc of msg.tool_calls) {
@@ -3095,6 +3127,7 @@ async function agentLoop(userText, images) {
           addToolCallMsg(tc.function.name, JSON.stringify(args), !String(result).startsWith("错误") && !String(result).startsWith("工具异常"));
         }
         State.chatHistory.push({ role: "tool", tool_call_id: tc.id, content: String(result) });
+        saveChatThrottled(); // 每个工具结果也进存档：长任务里最耗时的就是工具执行段
       }
 
       if (State.agentAbort) break;

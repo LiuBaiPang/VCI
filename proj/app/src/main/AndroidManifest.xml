@@ -39,6 +39,10 @@
     <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 前台服务（v0.33 任务保活）：API 28 起调 startForeground() 必须持有此权限，
+         否则抛 SecurityException → 服务立刻 stopSelf，表现为「保活根本没生效」。
+         targetSdk 28，因此不需要 FOREGROUND_SERVICE_<TYPE> 类型权限（那是 targetSdk 34+ 的要求）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <!-- 硬件特性标记为可选：无该硬件的设备也能安装 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -59,7 +63,7 @@
         android:icon="@mipmap/ic_vci"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:theme="@style/Theme.VCI"
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
         tools:targetApi="34">
@@ -107,5 +111,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/vci_file_paths" />
         </provider>
+
+        <!-- 任务保活（v0.33）：AI 任务运行期间把进程提为前台，避免退后台被系统杀掉导致中断、输出丢失。
+             通知复用 FocusNotify 的通道与 ID，不额外多出一条。
+             targetSdk 28 → 无需 foregroundServiceType 与 FOREGROUND_SERVICE_* 权限（那是 targetSdk 34+ 的要求）。 -->
+        <service
+            android:name=".VciKeepAliveService"
+            android:exported="false" />
     </application>
 </manifest>

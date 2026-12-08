@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!--
+      VCI 工作台主题（v0.33 起）
+
+      原先用的是 @android:style/Theme.Material.NoActionBar.Fullscreen —— 它会设
+      windowFullscreen=true 把状态栏整条隐藏，用户只能从顶部下滑临时露出时间/电量，
+      松手就收回（澎湃OS4 上尤其明显）。用户要求「状态栏一直显示」，所以改成非全屏主题。
+
+      statusBarColor 取前端顶栏背景色（style.css 里 topbar 用的那个 chrome 变量，值为 #11111b），
+      让状态栏和应用顶栏连成一体；windowBackground 同色，避免冷启动闪一下 Material 默认底色。
+      深色底 → windowLightStatusBar 保持默认 false（状态栏图标为浅色）。
+      注意：XML 注释里不许出现连续两个减号，所以上面不能直接写变量名原文。
+    -->
+    <style name="Theme.VCI" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#11111b</item>
+        <item name="android:windowBackground">#11111b</item>
+    </style>
+
+</resources>

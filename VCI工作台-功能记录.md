@@ -20,8 +20,8 @@
 
 1. **只增不减**，三段都是非负整数；不回退、不复用旧号。
 2. 动了哪一段，就按那段的含义记进本文件的"功能记录"，说明这次改的是发布、完善还是打磨。
-3. Android `versionCode` 必须始终严格递增（当前 97），保证新包永远能覆盖安装旧包。
-4. 当前版本：**0.32.0**（A=0 · B=32 · C=0，versionCode 97）。
+3. Android `versionCode` 必须始终严格递增（当前 98），保证新包永远能覆盖安装旧包。
+4. 当前版本：**0.32.1**（A=0 · B=32 · C=1，versionCode 98）。
 5. **A 段口径（2026-12-08 定）**：原表述「每完成一次正式发布，A 加 1」作废 ——
    那会让 0.31.0 这种常规功能发布被迫跳成 1.31.0。改为**只有大版本/里程碑发布才进 A**，
    常规功能发布只动 B、打磨只动 C，A 保持 0。本次 0.31.0 发布即按此执行（A 未进位）。
@@ -29,6 +29,44 @@
 ---
 
 ## 二、功能记录
+
+### 0.32.1（versionCode 98）· 2026-12-09 · 状态栏常驻 + 任务保活 + 存档与折叠打磨
+
+- **类型**：打磨（C 段 +1）—— 四项都是对既有行为的修复/优化，没有新增功能入口。
+- **用户反馈（澎湃OS4 实机）**：① 退后台会被莫名打断、输出可能不保存；② 思考内容长篇大段一次铺满；
+  ③ 顶部状态栏的时间/电量会缩回去。
+- **① 状态栏常驻**
+  - 根因：Manifest 用 `Theme.Material.NoActionBar.Fullscreen` → `windowFullscreen=true` 把状态栏整条隐藏，
+    只能下滑临时露出、松手收回。
+  - 修法：改用新建的 `@style/Theme.VCI`（父主题 `Theme.Material.NoActionBar`），
+    `statusBarColor`/`windowBackground` 取前端顶栏底色 `#11111b`，状态栏与应用顶栏连成一体。
+- **② 退后台被打断 → 前台服务保活**
+  - 根因：进程没有前台身份，被系统回收（代码里并没有「退后台就中止」的逻辑，`visibilitychange` 只做环境检查）。
+  - 修法：新增 `VciKeepAliveService`，在 `FocusNotify.notifyRunning()`（即 `Bridge.focusStart`）时启动、
+    `notifyTerminal`/`cancel` 时退出。**复用原通知通道 `vci_focus_v2` 与 `NOTIF_ID=4201`**，不会多出一条通知；
+    服务 `onDestroy` 用 `stopForeground(false)`，不会把刚贴的「已完成」终态抹掉。
+  - **踩到的坑**：漏了 `android.permission.FOREGROUND_SERVICE`（API 28 起 `startForeground()` 的硬性前提），
+    缺它会抛 `SecurityException` → `stopSelf()` → 服务瞬间消失，且原实现 catch 全静默，
+    `dumpsys` 和通知都查不到，只能靠加日志定位。现已补权限 + 三处日志。
+  - targetSdk 28 → 不需要 `foregroundServiceType` 与 `FOREGROUND_SERVICE_<TYPE>` 权限（那是 targetSdk 34+ 的要求）。
+- **③ 输出不保存 → 每轮增量落盘**
+  - 根因：`saveChat()` **只在整个 agent 循环结束时调一次**，中途被杀 = 本轮全部丢失。
+  - 修法：新增 `saveChatThrottled()`（2s 节流，避免每步写盘卡主线程），三个落盘点 ——
+    用户提问后**立即**存、每轮回复、每个工具结果；任务收尾仍无条件 `saveChat()`。
+    丢失窗口从「整个任务」压到「最多 2 秒」。
+- **④ 思考内容可收起**
+  - 根因：`clampLongBubble` 阈值写死 560px（约十行），长段落照样铺满屏。
+  - 修法：加 `threshold` 参数，收起高度用内联 `max-height` 覆盖 CSS 里写死的 560px；
+    **过程轮次（思考/执行）150px ≈ 三行默认收起，最终正文仍 560px**（答案能多看几行）；
+    按钮文案跟随真实状态。
+- **验证**：
+  - 折叠逻辑 Node 单测 **14/14 通过**（含三态切换、幂等、缺 `.bubble` 不抛）；
+    另在真机 WebView 用 CDP 跑真实 DOM：`clamped=true/maxHeight=150px/展开全文 ▾` → 点击 → `收起 ▴` → 再点还原。
+  - 保活：CDP 调 `focusStart` → `dumpsys` 见 `isForeground=true foregroundId=4201`、
+    通知 `id=4201 channel=vci_focus_v2 flags=FOREGROUND_SERVICE`（复用原通知）；
+    `focusDone` 后服务记录数归 0。日志链 `startService ok → keepAliveStarted=true → onStartCommand → startForeground ok`。
+  - 状态栏：真机截图左上角时间、右上角 WiFi/电量常驻可见。
+  - 构建：`assembleRelease assembleDebug` BUILD SUCCESSFUL，混淆 10/10，源码无晚于产物的文件。
 
 ### 0.32.0（versionCode 97）· 2026-12-08 · 界面体验升级（VCI-GLASS 合并）
 

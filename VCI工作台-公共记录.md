@@ -6,6 +6,27 @@
 
 ---
 
+## 2026-12-09 · 0.32.1：状态栏常驻 + 任务保活 + 存档与折叠（versionCode 98）
+
+- **来源**：澎湃OS4 实机反馈三条 —— ① 退后台被莫名打断、输出可能不保存；
+  ② 思考内容长篇大段一次铺满；③ 顶部状态栏时间/电量会缩回去。
+- **版本**：`versionName 0.32.0 → 0.32.1`、`versionCode 97 → 98`（按 A.B.C 规则本次动的是 **C 段**，
+  四项均为对既有行为的修复/打磨，未新增功能入口，A、B 不动）。
+- **改动**：
+  - 状态栏：弃用 `Theme.Material.NoActionBar.Fullscreen`（`windowFullscreen` 隐藏状态栏），
+    新建 `@style/Theme.VCI` 非全屏主题，状态栏底色对齐前端顶栏 `#11111b`。
+  - 保活：新增 `VciKeepAliveService` 前台服务，复用原通知通道与 `NOTIF_ID=4201`，不新增通知。
+  - 存档：`saveChat()` 原本只在任务收尾调一次 → 改为每轮/每个工具结果节流落盘（2s）。
+  - 折叠：`clampLongBubble` 加阈值参数，过程轮 150px 默认收起、最终正文保持 560px。
+- **一个值得记住的坑**：前台服务漏声明 `android.permission.FOREGROUND_SERVICE`（API 28 起硬性前提），
+  缺失时 `startForeground()` 抛 `SecurityException`、服务立刻 `stopSelf()`，
+  且原实现 catch 全静默 —— `dumpsys` 与通知都查不到，只能靠补日志才定位到。
+- **产物**：`apk产出\VCI工作台-v0.32.1-状态保活与折叠-{release,debug}.apk`
+  （release 33,170,623 字节 / debug 36,606,646 字节，签名未变）。
+- **尚未发布**：本次只出包与验证，未推送 git、未创建 Release。
+
+---
+
 ## 2026-12-08 · 0.32.0 正式发布（versionCode 97）
 
 - Release：[VCI 工作台 v0.32.0 · 界面体验升级](https://github.com/LiuBaiPang/VCI/releases/tag/v0.32.0)

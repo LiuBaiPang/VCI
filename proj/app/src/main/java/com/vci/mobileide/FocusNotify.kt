@@ -32,7 +32,9 @@ object FocusNotify {
     // v2：通道重要性创建后不可改，旧 DEFAULT 通道作废换新 ID（Android 通知通道铁律）
     private const val CHANNEL_ID = "vci_focus_v2"
     private const val CHANNEL_NAME = "AI 任务状态"
-    private const val NOTIF_ID = 4201
+
+    /** 公开给 VciKeepAliveService：前台通知必须用同一个 ID，才能和岛上这条无缝接替 */
+    const val NOTIF_ID = 4201
 
     /**
      * 终态（完成 / 待回答）在大岛上的停留时长 —— 用户要求「停留 5 秒」。
@@ -220,29 +222,49 @@ object FocusNotify {
     }
 
     /** 状态 1：运行中 —— 高重要性进度通知 + Live Update 提升 + 岛参数（同 id 重复调用即刷新岛内容） */
+    /**
+     * 「运行中」通知的构造（v0.33 抽出来复用）：
+     * 既给 VciKeepAliveService.startForeground 用，也给启动服务失败时的普通通知兜底用。
+     * 两条路径必须是同一份构造，否则前台通知和普通通知长不一样、岛上会跳一下。
+     */
+    fun runningNotification(context: Context, title: String, content: String): Notification {
+        ensureChannel(context)
+        val builder = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(content)
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setOngoing(true)                     // 运行中不可滑掉（Live Update 准入形态）
+            .setOnlyAlertOnce(true)
+            .setProgress(0, 0, true)              // 不确定进度条（普通设备上的降级展示）
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setContentIntent(launchIntent(context))
+
+        // Android 16 Live Update：HyperOS 3 依此自动上岛（绕开白名单的正路）
+        applyLiveUpdateExtras(builder, chipText = "执行中")
+
+        // 小米岛参数（在非小米设备上只是无害的多余 extras）
+        builder.extras.putString("miui.focus.param", islandParams(title, content, running = true))
+        builder.extras.putBundle("miui.focus.pics", islandPics(context))
+        return builder.build()
+    }
+
+    /**
+     * 任务开始（v0.33）：优先走前台服务保活 —— 进程有了前台身份，退后台就不会被系统回收，
+     * 任务不会「莫名其妙被打断」。服务启动失败（极端情况下的后台启动限制）时退回普通通知，
+     * 保证岛上始终有东西，只是失去保活。
+     */
     fun notifyRunning(context: Context, title: String, content: String) {
         try {
             ensureChannel(context)
+            val started = VciKeepAliveService.start(context, title, content)
+            android.util.Log.i("VCIFocus", "notifyRunning keepAliveStarted=$started")
+            if (started) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val builder = Notification.Builder(context, CHANNEL_ID)
-                .setContentTitle(title)
-                .setContentText(content)
-                .setSmallIcon(android.R.drawable.ic_menu_edit)
-                .setOngoing(true)                     // 运行中不可滑掉（Live Update 准入形态）
-                .setOnlyAlertOnce(true)
-                .setProgress(0, 0, true)              // 不确定进度条（普通设备上的降级展示）
-                .setCategory(Notification.CATEGORY_PROGRESS)
-                .setContentIntent(launchIntent(context))
-
-            // Android 16 Live Update：HyperOS 3 依此自动上岛（绕开白名单的正路）
-            applyLiveUpdateExtras(builder, chipText = "执行中")
-
-            // 小米岛参数（在非小米设备上只是无害的多余 extras）
-            builder.extras.putString("miui.focus.param", islandParams(title, content, running = true))
-            builder.extras.putBundle("miui.focus.pics", islandPics(context))
-
-            nm.notify(NOTIF_ID, builder.build())
-        } catch (e: Exception) { /* 通知失败不影响主流程 */ }
+            nm.notify(NOTIF_ID, runningNotification(context, title, content))
+            android.util.Log.i("VCIFocus", "notifyRunning fallback nm.notify done")
+        } catch (e: Exception) {
+            android.util.Log.e("VCIFocus", "notifyRunning failed", e) // 通知失败不影响主流程，但要留痕
+        }
     }
 
     /**
@@ -257,6 +279,10 @@ object FocusNotify {
         try {
             ensureChannel(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            // 任务已到终态 → 退出前台保活（服务的 onDestroy 用 stopForeground(false)，
+            // 不会把下面刚贴的终态通知一起抹掉）
+            VciKeepAliveService.stop(context)
 
             // --- 第一段：大岛停留 ---
             val hold = Notification.Builder(context, CHANNEL_ID)
@@ -317,6 +343,7 @@ object FocusNotify {
     /** 立即下岛（用户手动停止等场景） */
     fun cancel(context: Context) {
         try {
+            VciKeepAliveService.stop(context) // 手动停止 = 任务结束，同样要退出前台保活
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .cancel(NOTIF_ID)
         } catch (e: Exception) {}
