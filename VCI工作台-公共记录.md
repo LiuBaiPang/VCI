@@ -23,7 +23,14 @@
   且原实现 catch 全静默 —— `dumpsys` 与通知都查不到，只能靠补日志才定位到。
 - **产物**：`apk产出\VCI工作台-v0.32.1-状态保活与折叠-{release,debug}.apk`
   （release 33,170,623 字节 / debug 36,606,646 字节，签名未变）。
-- **尚未发布**：本次只出包与验证，未推送 git、未创建 Release。
+- **已提交并发布**：
+  - 提交 `14756b5`（16 个 proj 文件 + 2 份记录 + README 版本），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.32.1 · 状态栏常驻 + 任务保活](https://github.com/LiuBaiPang/VCI/releases/tag/v0.32.1)
+  - 附件：`VCI-Workbench-v0.32.1-release.apk`（33,170,623 字节，versionCode 98）；
+    资产名沿用英文，避开 GitHub 洗掉中文文件名的问题。
+  - tag `v0.32.1` 指向 `14756b5`。
+- **README 同步**：当前版本一并从 0.31.0 更正为 **0.32.1（versionCode 98）**
+  （0.32.0 那次漏改了 README）。
 
 ---
 
