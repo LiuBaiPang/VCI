@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-12-08 · 0.32.0 正式发布（versionCode 97）
+
+- Release：[VCI 工作台 v0.32.0 · 界面体验升级](https://github.com/LiuBaiPang/VCI/releases/tag/v0.32.0)
+- 附件：`VCI-Workbench-v0.32.0-release.apk`（33,169,463 字节，即
+  `apk产出\VCI工作台-v0.32.0-界面体验升级-release.apk`，versionCode 97）。
+- tag `v0.32.0` 指向 main `09b434a`（VCI-GLASS 合并 + applicationId 回改 + 升版 0.32.0）。
+- 内容：iOS 27 玻璃重做 + UX 全面改造（设置五分区 / 浮动反馈 / 菜单分组 / 聊天流 / 文件操作），
+  详见同日「VCI-GLASS 合并主线」条目与《功能记录》0.32.0 条目。
+- 主包口径：`com.vci.mobileide` + 主签名（b24fb8fb…），可直接覆盖 0.31.0 升级；
+  已在模拟器实测与玻璃包（`.glass`）同机共存。
+- 玻璃实验线的独立预发布不受影响：`v0.31.0-glass`（-1）、`v0.31.0-glass-2`（-2）。
+
+---
+
 ## 2026-12-08 · VCI-GLASS 合并主线，0.32.0 版本就位（versionCode 97）
 
 - **决定**：`VCI-GLASS` 分支（iOS 27 玻璃重做 + UX 全面改造）合并回 main，主线升
