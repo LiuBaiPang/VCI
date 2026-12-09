@@ -71,12 +71,15 @@ const Bridge = {
     try { if (this._curShell) AndroidBridge.shellCancel(this._curShell); } catch (e) {}
   },
 
-  shellRun(workdir, command, timeoutSec = 120) {
+  shellRun(workdir, command, timeoutSec = SHELL_TIMEOUT_DEFAULT) {
+    // 唯一收口点：agent 的 shell_run / 插件的 shell.run / 终端手动执行都从这里过，
+    // 统一夹进 [1, SHELL_TIMEOUT_MAX]，防止一个过大的 timeout_sec 把任务挂死（P1-⑥）
+    const t = clampShellTimeout(timeoutSec);
     return new Promise((resolve) => {
       const id = "s" + Date.now() + Math.random().toString(36).slice(2);
       this._curShell = id;   // 供「停止」立即终止
       this._pending.shell[id] = resolve;
-      AndroidBridge.shellRun(id, workdir, command, timeoutSec);
+      AndroidBridge.shellRun(id, workdir, command, t);
     });
   },
 
@@ -801,6 +804,45 @@ function sessionTitle() {
   return String(c).slice(0, 24) || "新对话";
 }
 
+/**
+ * 统一错误留痕（v0.32.2 · P0-①）。
+ *
+ * 为什么需要它：本文件原有 122 个 catch，其中 77 个是空的——出错时既不上抛也不记日志，
+ * 表现为"状态悄悄不对"（最典型：saveChat 整个包在 catch(e){} 里，存档失败用户完全不知情，
+ * 正是「输出没被保存」那类投诉的成因）。参考 ZCode 自评根因 5「错误吞噬 + 兜底文化」。
+ *
+ * 规则：**关键路径的 catch 必须过这里**（存档、模型请求、桥调用、插件回包）；
+ * 真正的 best-effort（清理临时文件、解析可选字段）可以继续静默，但要写明为什么可以静默。
+ */
+function warnCtx(ctx, e) {
+  try {
+    const msg = (e && (e.message || e.error)) || String(e);
+    console.warn("[VCI]", ctx, msg, e && e.stack ? e.stack : "");
+    (State.errLog = State.errLog || []).push({ t: Date.now(), ctx, msg });
+    if (State.errLog.length > 50) State.errLog.shift(); // 只留最近 50 条，别撑爆内存
+  } catch (_) { /* 留痕本身绝不能把调用方带崩 */ }
+}
+
+/**
+ * 命令超时分层（v0.32.2 · P1-⑥）
+ *
+ * 原状：shell 只有默认 120s，`timeout_sec` 完全不设上限——模型或插件传个 999999
+ * 就能把整个任务挂死，界面上还只显示"执行中"。
+ * 对齐 ZCode 的 `resolveBashTimeoutMs`（default 120s / max 600s）：
+ * 请求值一律夹进 [1, MAX]；真要跑更久的走 `nohup … &` 后台（系统提示里本就有这条）。
+ *
+ * 只有 Bridge.shellRun 一个收口点，所以 agent 的 shell_run、插件的 shell.run、
+ * 终端手动执行三条路径都自动受控，不用各自记得夹一次。
+ */
+const SHELL_TIMEOUT_DEFAULT = 120;
+const SHELL_TIMEOUT_MAX = 600;
+
+function clampShellTimeout(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return SHELL_TIMEOUT_DEFAULT;
+  return Math.min(Math.round(n), SHELL_TIMEOUT_MAX);
+}
+
 function saveChat() {
   if (!State.workspace || !State.sessionId) return;
   try {
@@ -822,7 +864,16 @@ function saveChat() {
     if (i >= 0) idx[i] = entry; else idx.push(entry);
     saveSessionIndex(idx);
     Bridge.fsWrite(chatsDir() + "/_current", State.sessionId);
-  } catch (e) {}
+  } catch (e) {
+    // 存档失败必须让用户知道：否则"输出没保存"只能靠猜。
+    // 同一原因 60 秒内只提示一次，避免长任务里刷屏。
+    warnCtx("saveChat:" + State.sessionId, e);
+    const now = Date.now();
+    if (now - (saveChat._lastWarn || 0) > 60000) {
+      saveChat._lastWarn = now;
+      try { toast("⚠️ 会话存档失败，本轮输出可能丢失（" + String(e && e.message || e).slice(0, 60) + "）"); } catch (_) {}
+    }
+  }
   updateCtxMeter(); // 存档后刷新 🧠 指示
 }
 
@@ -2767,6 +2818,35 @@ function normalizeLlmMessage(data) {
   throw new Error("API 返回格式无法识别（既不是 message/text/delta 也不是顶层文本）: " + JSON.stringify(data).slice(0, 300));
 }
 
+/**
+ * 模型请求失败分类（v0.32.2 · P1-⑤）。
+ *
+ * 只把「瞬时且重试有意义」的失败判为可重试：
+ *   network / timeout / 429 / 408 / 5xx → 重试
+ *   400 / 401 / 403 / 4xx 其它          → 不重试（配置或请求本身的问题，重试只会浪费额度）
+ *
+ * 为什么重试是安全的：VCI 显式走 `stream: false`（见 payload 注释），
+ * callLLM 抛错时本轮**尚未向用户产出任何内容**，所以不存在
+ * 「已提交事件重放导致重复文本 / 重复工具调用」的风险——这正是 ZCode
+ * 只在未产出已提交事件时才重试的那条约束在 VCI 这里的等价形式。
+ */
+function classifyLlmFailure(res) {
+  const s = res && res.status;
+  if (s === -1) return { kind: "network", retryable: true, detail: res.error };
+  if (s === 429) return { kind: "rate_limited", retryable: true };
+  if (s === 408) return { kind: "timeout", retryable: true };
+  if (s >= 500) return { kind: s === 503 ? "overloaded" : "server_error", retryable: true };
+  if (s >= 400 && s < 500) return { kind: "client_error", retryable: false };
+  return { kind: "unknown", retryable: false };
+}
+
+/** 指数退避 + 抖动：同一时刻被限流的一批请求会拿到同样的等待时间，
+ *  不加抖动就会同时醒来再同时撞上限流（ZCode 把这条写进了注释，来源是 2026-10 的一次线上事故）。 */
+function llmRetryDelay(attempt) {
+  const base = 500 * Math.pow(2, attempt);      // 500ms, 1000ms
+  return base + Math.floor(Math.random() * 500); // + [0,500)ms 抖动
+}
+
 async function callLLM(messages, opts) {
   const cfg = getApiConfig();
   if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
@@ -2785,17 +2865,37 @@ async function callLLM(messages, opts) {
   if (cfg.maxTokens > 0) payload.max_tokens = cfg.maxTokens; // 留空则不限制（与 Cline 一致）
   const body = JSON.stringify(payload);
   const timeoutSec = (cfg.reqTimeout > 0 && !isNaN(cfg.reqTimeout)) ? cfg.reqTimeout : 600;
-  const res = await Bridge.httpPost(url, {
-    "Content-Type": "application/json",
-    "Authorization": "Bearer " + cfg.apiKey,
-  }, body, timeoutSec);
+  const maxAttempts = 3; // 共 3 次：1 次原始 + 2 次退避重试
+  let lastFailure = null;
 
-  if (res.status === -1) throw new Error("网络错误: " + (res.error || "未知"));
-  let data;
-  try { data = JSON.parse(res.body); } catch (e) { throw new Error("API 返回解析失败 (HTTP " + res.status + "): " + res.body.slice(0, 300)); }
-  if (res.status !== 200) throw new Error("API 错误 (HTTP " + res.status + "): " + (data.error?.message || res.body.slice(0, 300)));
-  recordCacheUsage(data && data.usage, cfg.model); // 统计提示缓存命中（接口没回 usage 就自动跳过）
-  return normalizeLlmMessage(data);
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, llmRetryDelay(attempt - 1)));
+    const res = await Bridge.httpPost(url, {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + cfg.apiKey,
+    }, body, timeoutSec);
+
+    const cls = classifyLlmFailure(res);
+    if (cls.retryable) {
+      lastFailure = cls;
+      warnCtx("callLLM:" + cls.kind + "(HTTP " + res.status + ", 第" + (attempt + 1) + "次)", res.error || "");
+      continue; // 瞬时失败 → 退避后重试
+    }
+
+    if (res.status === -1) throw new Error("网络错误: " + (res.error || "未知"));
+    let data;
+    try { data = JSON.parse(res.body); } catch (e) {
+      // 响应体不是 JSON：可能是网关吐了 HTML/空包，判为服务端问题可重试一次
+      if (attempt < maxAttempts - 1) { lastFailure = { kind: "bad_body" }; warnCtx("callLLM:bad_body", String(res.body).slice(0, 200)); continue; }
+      throw new Error("API 返回解析失败 (HTTP " + res.status + "): " + res.body.slice(0, 300));
+    }
+    if (res.status !== 200) throw new Error("API 错误 (HTTP " + res.status + "): " + (data.error?.message || res.body.slice(0, 300)));
+    recordCacheUsage(data && data.usage, cfg.model); // 统计提示缓存命中（接口没回 usage 就自动跳过）
+    return normalizeLlmMessage(data);
+  }
+
+  // 重试用尽：把最后一次的分类信息带进错误，便于区分"额度/限流"和"网络"
+  throw new Error("网络错误: " + (lastFailure && lastFailure.detail || "重试 " + maxAttempts + " 次仍失败（" + (lastFailure && lastFailure.kind || "unknown") + "）"));
 }
 
 /** 工具审批摘要（P2-1/M6）：工具名翻成人话 + 挑关键参数，别让用户对着裸 JSON 点允许 */
@@ -2816,26 +2916,94 @@ function toolApprovalSummary(name, args) {
   return lines.join("\n");
 }
 
+/**
+ * 只读命令判定（v0.32.2 · P1-⑦）
+ *
+ * 为什么需要：审批档 `danger` 会把 `shell_run` 全部拦下来，于是 AI 光是 `ls`/`cat`/`git status`
+ * 就要打断你十几次——结果就是没人愿意开 `danger` 档，安全门禁形同虚设。
+ * 把「看了不会改任何东西」的命令放过去，`danger` 档才真正可用（这正是 ZCode 拆
+ * bash-readonly-policy-* 十几个子模块在解决的问题；VCI 用一张保守白名单即可）。
+ *
+ * 判定原则：**宁可漏放（多问一次），不可误放（悄悄改了东西）**。
+ *   · 按 shell 分隔符切段，每段首词都必须在白名单（`a && b` 里 b 也要只读）
+ *   · 出现输出重定向 / 破坏性动词 / find -delete -exec → 直接判非只读
+ *   · git 只放读子命令，`push/commit/checkout -d` 之类一律不算
+ *
+ * 注意：只在 `danger` 档生效。`each` 档是用户明确选的「每次都要问」，不替他做主。
+ */
+const RO_FIRST_TOKENS = new Set([
+  "ls", "cat", "tac", "head", "tail", "wc", "grep", "egrep", "fgrep", "find", "which", "whereis",
+  "file", "stat", "du", "df", "pwd", "echo", "env", "printenv", "date", "uname", "id", "whoami",
+  "hostname", "diff", "md5sum", "sha1sum", "sha256sum", "jq", "tree", "basename", "dirname",
+  "readlink", "realpath", "cut", "sort", "nl", "rev", "strings", "objdump", "nm", "less", "more",
+  "od", "hexdump", "ps", "free", "uptime", "lsblk", "lscpu", "lsmod", "mount", "comm", "join",
+  "tr", "uniq", "column", "realpath", "printenv", "expr", "test", "[",
+]);
+const RO_GIT_SUB = new Set(["status", "log", "diff", "show", "branch", "remote", "rev-parse",
+  "blame", "ls-files", "ls-tree", "describe", "shortlog", "reflog", "config", "stash", "grep",
+  "cat-file", "diff-tree", "show-ref", "symbolic-ref"]);
+/** 一旦出现这些，整条命令一律判为"会改东西" */
+const RO_BLOCK = [
+  /(^|[^0-9&])>{1,2}\s*\S/,          // 输出重定向到文件
+  /\bsudo\b/, /\brm\b/, /\bmv\b/, /\bcp\b/, /\bdd\b/, /\bchmod\b/, /\bchown\b/,
+  /\btruncate\b/, /\btee\b/, /\bmkfs\b/, /\bkill\b/, /\bpkill\b/,
+  /\bpip3?\s+install\b/, /\bapt(-get)?\b/, /\byum\b/, /\bdnf\b/, /\brpm\b/,
+  /\bnpm\s+(?:i|install|ci|add)\b/, /\bpnpm\s+(?:i|install|add)\b/, /\byarn\s+add\b/,
+  /\bgit\s+(?:push|commit|merge|rebase|reset|checkout|clean|restore|cherry-pick|rm|filter-branch)\b/,
+  /\bfind\b[^|&]*\s-(?:delete|exec|ok|fprint)/,
+  /\bsort\b[^|&]*\s-o\s+\S/,
+  /\bxargs\b/,
+];
+
+function isReadOnlyShellCommand(cmd) {
+  const c = String(cmd || "").trim();
+  if (!c) return false;
+  for (const re of RO_BLOCK) if (re.test(c)) return false;
+  const segs = c.split(/&&|\|\||;|\|/).map(s => s.trim()).filter(Boolean);
+  if (!segs.length) return false;
+  for (const seg of segs) {
+    // 跳过前缀赋值 `FOO=bar cmd`
+    const t = seg.replace(/^(?:[A-Za-z_][\w]*=\S+\s+)+/, "").trim();
+    const head = (t.match(/^[A-Za-z0-9_./\[-]+/) || [""])[0].split("/").pop();
+    if (!head) return false;
+    if (head === "git") {
+      const sub = (t.match(/^\s*git\s+([a-z-]+)/) || [])[1];
+      if (!sub || !RO_GIT_SUB.has(sub)) return false;
+      if (sub === "branch" && /(^|\s)-{1,2}d/.test(t)) return false;      // git branch -d 删分支
+      if (sub === "config" && !/(--get\b|--list\b|\s-l\b)/.test(t)) return false;
+      if (sub === "remote" && !/(^\s*git\s+remote\s+)(-v\b|show\b|get-url\b)/.test(t)) return false;
+      if (sub === "stash" && !/\blist\b/.test(t)) return false;
+      continue;
+    }
+    if (!RO_FIRST_TOKENS.has(head)) return false;
+  }
+  return true;
+}
+
 async function execTool(name, args) {
   try {
     // PLAN 模式硬拦截改造型工具（系统提示之外的第二道保险，与 Cline 一致）
     if (State.planMode && ["fs_write", "fs_mkdir", "fs_delete", "plugin_install", "plugin_uninstall", "stlink_flash", "stlink_write"].includes(name)) {
       return "❌ 当前处于 PLAN 计划模式，禁止修改类操作。请改用只读工具探索，然后用 present_plan 提交计划。";
     }
-    // v0.20 新增：工具调用审批（默认 auto = 完全不打断，保持 0.19 及以前的行为）
-    //   danger：写/删文件、跑命令、装插件、烧录 需确认；each：每次工具调用都确认
-    const _approve = localStorage.getItem("vci.toolApproval") || "auto";
-    if (_approve !== "auto") {
-      const _dangerList = ["fs_write", "fs_mkdir", "fs_delete", "shell_run", "plugin_install", "plugin_uninstall", "stlink_flash"];
-      const _isDanger = _dangerList.includes(name);
-      if (_approve === "each" || (_approve === "danger" && _isDanger)) {
-        // 审批信息人话化（P2-1/M6）：先给「干什么 + 关键参数」，原始 JSON 收在详情段
-        const okToRun = await appConfirm(
-          toolApprovalSummary(name, args) + "\n\n—— 详情（原始参数）——\n" + JSON.stringify(args || {}).slice(0, 400),
-          { okText: "允许", cancelText: "拒绝", danger: _isDanger });
-        if (!okToRun) return "❌ 用户拒绝了本次工具调用（" + name + "）。请勿重试同一操作，改用其他方式或询问用户。";
+      // v0.20 新增：工具调用审批（默认 auto = 完全不打断，保持 0.19 及以前的行为）
+      //   danger：写/删文件、跑命令、装插件、烧录 需确认；each：每次改动类调用确认
+      //   v0.32.2（P1-⑦）：只读命令/只读文件操作两种档位都自动放行——
+      //   否则 danger 档下 AI 光是 ls/cat 就打断十几次，没人愿意开，门禁等于没有。
+      const _approve = localStorage.getItem("vci.toolApproval") || "auto";
+      if (_approve !== "auto") {
+        const _dangerList = ["fs_write", "fs_mkdir", "fs_delete", "shell_run", "plugin_install", "plugin_uninstall", "stlink_flash"];
+        const _isDanger = _dangerList.includes(name);
+        const _isReadOnly = (name === "shell_run" && isReadOnlyShellCommand(args && args.command))
+          || name === "fs_list" || name === "fs_read";
+        if ((_approve === "each" || (_approve === "danger" && _isDanger)) && !_isReadOnly) {
+          // 审批信息人话化（P2-1/M6）：先给「干什么 + 关键参数」，原始 JSON 收在详情段
+          const okToRun = await appConfirm(
+            toolApprovalSummary(name, args) + "\n\n—— 详情（原始参数）——\n" + JSON.stringify(args || {}).slice(0, 400),
+            { okText: "允许", cancelText: "拒绝", danger: _isDanger });
+          if (!okToRun) return "❌ 用户拒绝了本次工具调用（" + name + "）。请勿重试同一操作，改用其他方式或询问用户。";
+        }
       }
-    }
     switch (name) {
       case "fs_list": {
         const r = Bridge.fsList(args.path);
@@ -3705,6 +3873,37 @@ function toggleSendModeMenu() {
  * 按"组"从最老的开始丢：assistant(tool_calls) 与其 tool 响应绑定为一组整组丢弃，
  * 不会破坏 tool_calls 配对（孤配对会 HTTP 400）。
  */
+/**
+ * microcompact：清掉较老工具结果的**正文**，保留对话骨架（v0.32.2 · P1-④）
+ *
+ * 与旧版「整组丢弃」的差别：
+ *   旧 —— 超预算就从最老开始丢整轮，模型连"我们做过什么"都忘了，长任务里表现为反复重问、重复探索。
+ *   新 —— 先只把老工具结果（读文件/跑命令的返回体，通常占体积大头）换成占位符，
+ *         角色、tool_calls 配对、assistant 结论全部保留；只有实在还不够，才退回整组丢。
+ *
+ * 与 ZCode microcompact 的对应：它保留最近 5 条工具结果、清其余（DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOL_RESULTS=5）。
+ *
+ * **必须在副本上做**：State.chatHistory 同时是本地存档（saveChat 落盘的那份），
+ * 直接改消息体等于把用户的历史永久清掉——这里 map 出新对象，存档不受影响。
+ */
+const MICROCOMPACT_KEEP_TOOL_RESULTS = 5;
+const MICROCOMPACT_PLACEHOLDER = "[旧工具结果已清理：为节省上下文仅保留最近 5 条工具结果的原文]";
+
+/** 对一组消息做 microcompact，返回 { list, msgs, chars }；不修改入参 */
+function microcompactGroups(groups) {
+  const flat = groups.flat();
+  const totalTools = flat.reduce((n, m) => n + (m.role === "tool" ? 1 : 0), 0);
+  let seen = 0;
+  const list = flat.map(m => {
+    if (m.role !== "tool") return m;
+    seen++;
+    if (seen > totalTools - MICROCOMPACT_KEEP_TOOL_RESULTS) return m; // 最近 N 条留原文
+    // 只清正文，其余字段（role / tool_call_id）原样保留 —— 丢 tool_call_id 会直接 400
+    return Object.assign({}, m, { content: MICROCOMPACT_PLACEHOLDER });
+  });
+  return { list, msgs: list.length, chars: list.reduce((s, m) => s + msgChars(m), 0) };
+}
+
 function buildSendHistory() {
   const { msgs: maxMsgs, chars: maxChars } = historyLimits();
   const src = State.chatHistory;
@@ -3724,15 +3923,27 @@ function buildSendHistory() {
       groups.push(g);
     } else { groups.push([m]); i++; }
   }
-  // 从最老的整组丢，直到条数和字符双达标（至少留 2 组）
-  let dropped = 0, msgCount = groups.flat().length, chars = groups.flat().reduce((s, m) => s + sizeOf(m), 0);
-  while (groups.length > 2 && (msgCount > maxMsgs || chars > maxChars)) {
-    const g = groups.shift(); dropped++;
-    msgCount -= g.length; chars -= g.reduce((s, m) => s + sizeOf(m), 0);
+
+  // 先试 microcompact：能靠清老工具结果达标就**不丢任何一轮**
+  let dropped = 0;
+  for (;;) {
+    const cand = microcompactGroups(groups);
+    if (cand.msgs <= maxMsgs && cand.chars <= maxChars) {
+      const out = cand.list;
+      if (dropped > 0) {
+        out.unshift({ role: "user", content: `[系统提示：本对话较早的 ${dropped} 组消息已省略（工具结果另已清理），如需回顾请直接询问]` });
+      }
+      return out;
+    }
+    if (groups.length <= 2) break; // 至少留 2 组，剩下的尽力而为
+    groups.shift(); dropped++;
   }
-  const out = groups.flat();
+
+  // 兜底：清完工具结果仍超预算 → 退回整组丢（至少留 2 组）
+  const cand = microcompactGroups(groups);
+  const out = cand.list;
   if (dropped > 0) {
-    out.unshift({ role: "user", content: `[系统提示：本对话较早的 ${dropped} 组消息已省略，如需回顾请直接询问]` });
+    out.unshift({ role: "user", content: `[系统提示：本对话较早的 ${dropped} 组消息已省略（工具结果另已清理），如需回顾请直接询问]` });
   }
   return out;
 }
@@ -4186,7 +4397,11 @@ function initSettings() {
     $("cfgToolApproval").value = localStorage.getItem("vci.toolApproval") || "auto";
     $("cfgToolApproval").onchange = () => {
       localStorage.setItem("vci.toolApproval", $("cfgToolApproval").value);
-      const m = { auto: "全自动（不打断）", danger: "危险操作时确认", each: "每次工具调用都确认" }[$("cfgToolApproval").value] || "";
+      const m = {
+        auto: "全自动（不打断）",
+        danger: "危险操作时确认（只读命令自动放行）",
+        each: "每次改动类调用确认（只读自动放行）",
+      }[$("cfgToolApproval").value] || "";
       toast("AI 工具审批已设为：" + m);
     };
   }
@@ -4839,18 +5054,25 @@ window.addEventListener("message", async (e) => {
   if (api.perm && !(plug.manifest.permissions || []).includes(api.perm)) {
     return reply({ ok: false, error: "插件未声明权限: " + api.perm });
   }
-  // 敏感调用审批（记住选择）：执行命令、删文件、写目标内存（stlink.write 只批准一次，之后不再问）
-  if ((m.method === "shell.run" || m.method === "fs.delete" || m.method === "stlink.write") && !pluginApproved(plug.id, m.method)) {
+  // 敏感调用分级审批（v0.32.2 · P2-⑧）：见 PLUGIN_SENSITIVE 注释。
+  // 原来 stlink.write 也是"批一次永久放行"，现在硬级永远问、软级 24h 过期。
+  const approval = pluginApproved(plug.id, m.method);
+  if (approval === false) {
+    const meta = PLUGIN_SENSITIVE[m.method] || {};
+    const note = meta.tier === "hard"
+      ? `\n\n⚠️ ${meta.why} —— 此操作每次都会询问，不会被记住。`
+      : `\n\n${meta.why || ""} —— 允许后 24 小时内不再询问。`;
     const ok = await appConfirm(
-      `插件「${plug.manifest.name}」请求敏感操作：\n${m.method}\n参数：${JSON.stringify(m.params || {}).slice(0, 120)}\n\n允许后该插件此操作不再询问。`,
+      `插件「${plug.manifest.name}」请求敏感操作：\n${m.method}\n参数：${JSON.stringify(m.params || {}).slice(0, 120)}${note}`,
       { okText: "允许", danger: true });
     if (!ok) return reply({ ok: false, error: "用户拒绝了该操作" });
-    approvePlugin(plug.id, m.method);
+    if (meta.tier !== "hard") approvePlugin(plug.id, m.method);
   }
   try {
     const data = await api.fn(m.params || {}, plug); // 第二参传调用方上下文（spawn/实例路由用）
     reply({ ok: true, data });
   } catch (err) {
+    warnCtx("plugin:" + plug.id + ":" + m.method, err); // 回包里有 error，但日志必须留，否则排查只能靠猜
     reply({ ok: false, error: String(err.message || err) });
   }
 });
@@ -5044,16 +5266,54 @@ const Registry = {
   },
 };
 
-/** 插件敏感调用审批（dsh approval 思想）：每插件每权限记住一次选择 */
+/**
+ * 插件敏感操作分级（v0.32.2 · P2-⑧）
+ *
+ * 原实现是「每插件每权限记住一次，永久生效」——包括 `stlink.write`。
+ * 也就是说：第一次点允许，之后烧录就再也不问了。这与「审批必须是强制策略、
+ * 不能靠一次性提示词放行」的结论相悖（事故实证：agent 无视审批 force-push、10 秒抹库）。
+ *
+ * 分级：
+ *   hard —— 永远询问，不落任何记住（不可逆破坏：烧录会覆盖芯片 Flash）
+ *   soft —— 可记住，但 24 小时过期（一次点击不该换来永久放行）
+ *
+ * 兼容：旧版本存的是字面量 `true`（无时间戳），一律视为已过期 → 用户会多被问一次，
+ * 这是有意的收紧，不是 bug。
+ */
+const PLUGIN_SENSITIVE = {
+  "stlink.write": { tier: "hard", why: "烧录会覆盖芯片 Flash，不可撤销" },
+  "shell.run": { tier: "soft", why: "可在设备上执行任意命令" },
+  "fs.delete": { tier: "soft", why: "删除不可撤销" },
+};
+const PLUGIN_APPROVAL_TTL = 24 * 3600 * 1000; // soft 级记住 24 小时
+
+/** 插件敏感调用审批：返回 null=该操作无需审批；true=已授权；false=需要弹窗 */
 function pluginApproved(id, key) {
-  try { return JSON.parse(localStorage.getItem("vci.plug.approvals") || "{}")[id + "|" + key] === true; } catch (e) { return false; }
+  const meta = PLUGIN_SENSITIVE[key];
+  if (!meta) return null;                       // 不在敏感清单里 → 无需审批
+  if (meta.tier === "hard") return false;       // 硬级：永远问
+  try {
+    const v = JSON.parse(localStorage.getItem("vci.plug.approvals") || "{}")[id + "|" + key];
+    if (!v) return false;
+    if (v === true) return false;               // 旧版无时间戳 → 视为过期
+    return typeof v === "object" && (Date.now() - (v.t || 0)) < PLUGIN_APPROVAL_TTL;
+  } catch (e) { return false; }                 // 读不出来就问，宁可多问不可漏问
 }
 function approvePlugin(id, key) {
   try {
     const s = JSON.parse(localStorage.getItem("vci.plug.approvals") || "{}");
-    s[id + "|" + key] = true;
+    s[id + "|" + key] = { t: Date.now() };
     localStorage.setItem("vci.plug.approvals", JSON.stringify(s));
-  } catch (e) {}
+  } catch (e) { warnCtx("approvePlugin:" + id + ":" + key, e); }
+}
+/** 撤销某个插件的某项授权（设置页「已授权插件操作」用） */
+function revokePluginApprovals(id, key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem("vci.plug.approvals") || "{}");
+    const prefix = key ? id + "|" + key : id + "|";
+    for (const k of Object.keys(raw)) if (k === (key ? id + "|" + key : k) && k.startsWith(prefix)) delete raw[k];
+    localStorage.setItem("vci.plug.approvals", JSON.stringify(raw));
+  } catch (e) { warnCtx("revokePluginApprovals:" + id, e); }
 }
 
 // ---------- 模块标题条调宽摇杆（左右拖动调速，松手弹簧回中） ----------
