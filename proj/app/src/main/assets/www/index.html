@@ -60,6 +60,8 @@
           <button id="btnPlan" class="active">PLAN</button>
           <button id="btnAct">ACT</button>
         </div>
+        <!-- 引导开关（0.45.0）：亮 = 按 ⏎ 立即发（会中断当前任务）；灭 = 排队等本轮结束 -->
+        <button id="btnGuide" title="引导关：按 ⏎ 排队，等当前任务完成后再发"><i class="gd"></i>引导</button>
         <span class="planHint" id="planHint">计划模式：AI 只出计划，不执行操作</span>
         <span id="ctxMeter" title="记忆用量"></span>
         <span id="cacheMeter" title="提示缓存命中率（命中越高越省越快）——数字是命中百分比">缓存 --</span>

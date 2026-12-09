@@ -385,6 +385,8 @@ const State = {
   agentRunning: false,
   agentAbort: false,
   planMode: true,      // PLAN=先出计划等批准；ACT=直接执行（持久化到 localStorage）
+  guideNow: false,     // 引导开关（0.45.0）：亮=按⏎立即发（中断当前任务）；灭=排队（默认）
+  guidePending: null,  // 引导打断时暂存的那条，等 agentLoop 的 finally 接手
   chatHistory: [],   // OpenAI messages 格式
   projectContext: "", // 项目上下文（README / context.md 等自动注入，对用户不可见）
   sessionId: "",      // 当前会话 id（chats/<id>.json）
@@ -2850,10 +2852,32 @@ function setPlanMode(on) {
     : "执行模式：AI 直接动手（遇歧义仍会提问）";
 }
 
+/**
+ * 引导开关（0.45.0）：亮 = 按 ⏎ 立即发（会中断当前任务）；灭 = 排队等本轮结束。
+ * 默认**灭**——和 0.42~0.44 的行为一致，也更安全（不会一回车就把任务杀了）。
+ */
+function setGuide(on) {
+  State.guideNow = !!on;
+  try { localStorage.setItem("vci.guideNow", State.guideNow ? "1" : "0"); } catch (e) {}
+  const b = $("btnGuide");
+  if (!b) return;
+  b.classList.toggle("on", State.guideNow);
+  b.title = State.guideNow
+    ? "引导开：按 ⏎ 立即发送（会中断当前正在跑的任务）"
+    : "引导关：按 ⏎ 排队，等当前任务完成后再发";
+}
+
 function initPlanModeBar() {
   setPlanMode(localStorage.getItem("vci.planMode") !== "0"); // 默认 PLAN
+  setGuide(localStorage.getItem("vci.guideNow") === "1");    // 默认灭 = 排队
   $("btnPlan").onclick = () => { setPlanMode(true); toast("已切到 PLAN 模式：AI 只出计划，批准后执行"); };
   $("btnAct").onclick = () => { setPlanMode(false); toast("已切到 ACT 模式：AI 直接执行"); };
+  $("btnGuide").onclick = () => {
+    setGuide(!State.guideNow);
+    toast(State.guideNow
+      ? "🚦 引导开：按 ⏎ 立即发送（会中断当前任务）"
+      : "🚦 引导关：按 ⏎ 排队，等当前任务完成后再发");
+  };
 }
 
 /**
@@ -3186,7 +3210,13 @@ async function callLLM(messages, opts) {
   let lastFailure = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // 用户点了「停止」/「立即引导」→ 立刻停，**不许再退避重试**。
+    // 在途请求是被 cancelInflight 掐掉的（status -1），会被 classifyLlmFailure 判成
+    // 「网络错误·可重试」——不拦就会原样重发一次，打断要等重试耗尽才生效，
+    // 观感正是「点了没反应」。0.40.0 加重试时把停止的响应性弄丢了，这里补回来。
+    if (State.agentAbort) throw new Error("[已被用户中断]");
     if (attempt > 0) await new Promise(r => setTimeout(r, llmRetryDelay(attempt - 1)));
+    if (State.agentAbort) throw new Error("[已被用户中断]"); // 退避那 1.5 秒里也可能被按停
     const res = await Bridge.httpPost(url, {
       "Content-Type": "application/json",
       "Authorization": "Bearer " + cfg.apiKey,
@@ -3577,6 +3607,16 @@ const TaskInbox = {
  * 而那句话还留在输入框里，观感是「我发了但它没反应」——既丢了任务也丢了消息。
  * 引导与排队两件事一起做：有内容 → 排队并明说；没内容 → 提示怎么做，而不是默默停掉。
  */
+/**
+ * 按 ⏎ 之后走哪条路（0.45.0 引导开关）。
+ * 空闲时两种状态都直接发——排队只有「有东西在跑」时才有意义。
+ * 单独抽出来是因为这是这条功能的**规格表**，值得有测试盯着。
+ */
+function sendRoute(running, guideNow) {
+  if (!running) return "send";
+  return guideNow ? "guide" : "queue";
+}
+
 const SEND_QUEUE_MAX = 20;
 
 /** 规范化从会话文件恢复的队列：只认字符串正文、丢空的、按上限截断（坏数据不能带崩启动） */
@@ -3594,6 +3634,12 @@ function normalizeSendQueue(raw) {
 }
 
 /** 排队条：与附件条同一套胶囊样式，可单条移出 */
+/**
+ * 排队条（0.45.0 改版）：每条排队消息是一张卡片，带三个处理按钮——
+ * **立即引导 / 修改编辑 / 取消发送**。
+ * 从「胶囊 + ✕」改成卡片，是因为用户要的是在**等待期间**能改主意；
+ * 只给一个删除键等于逼他删掉重打。
+ */
 function renderSendQueue() {
   const box = $("sendQueue");
   if (!box) return;
@@ -3605,23 +3651,71 @@ function renderSendQueue() {
   label.className = "qLabel";
   label.textContent = `📤 排队 ${q.length} 条 · 本轮结束自动发送`;
   box.appendChild(label);
+
   q.forEach((item, i) => {
-    const chip = document.createElement("span");
-    chip.className = "qChip";
-    const flat = String(item.text).replace(/\s+/g, " ");
-    const t = document.createElement("span");
+    const card = document.createElement("div");
+    card.className = "qCard";
+
+    const t = document.createElement("div");
     t.className = "qText";
-    t.textContent = flat.length > 40 ? flat.slice(0, 40) + "…" : flat;
+    const flat = String(item.text).replace(/\s+/g, " ");
+    t.textContent = flat.length > 80 ? flat.slice(0, 80) + "…" : flat;
     t.title = flat; // 用属性赋值而不是拼 HTML：正文里可能带引号
-    const x = document.createElement("button");
-    x.className = "qX";
-    x.textContent = "✕";
-    x.title = "移出队列";
-    x.onclick = () => { State.sendQueue.splice(i, 1); renderSendQueue(); saveChat(); };
-    chip.appendChild(t);
-    chip.appendChild(x);
-    box.appendChild(chip);
+    card.appendChild(t);
+
+    const acts = document.createElement("div");
+    acts.className = "qActs";
+    [["立即引导", () => queueItemGuideNow(i)],
+     ["修改编辑", () => queueItemEdit(i)],
+     ["取消发送", () => queueItemDrop(i)]].forEach(([name, fn]) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.onclick = fn;
+      acts.appendChild(b);
+    });
+    card.appendChild(acts);
+    box.appendChild(card);
   });
+}
+
+/** 立即引导：插到最前并打断当前任务（引导开时按 ⏎ 走的也是同一条路） */
+function queueItemGuideNow(i) {
+  const item = (State.sendQueue || [])[i];
+  if (!item) return;
+  State.sendQueue.splice(i, 1);
+  renderSendQueue();
+  const payload = { text: item.text, images: item.images || null };
+  if (!State.agentRunning) {
+    saveChat();
+    agentLoop(payload.text, payload.images);
+    return;
+  }
+  State.guidePending = payload;
+  saveChat();
+  toast("⚡ 已打断当前任务，先发这条");
+  abortAgent();
+}
+
+/** 修改编辑：取回到输入框，改完再按 ⏎（不自动发，避免改一半被送出去） */
+function queueItemEdit(i) {
+  const item = (State.sendQueue || [])[i];
+  if (!item) return;
+  State.sendQueue.splice(i, 1);
+  renderSendQueue();
+  saveChat();
+  const inp = $("chatInput");
+  inp.value = item.text;
+  try { inp.focus(); } catch (e) {}
+  toast("已取回到输入框，改完按 ⏎ 发送");
+}
+
+/** 取消发送：直接丢掉 */
+function queueItemDrop(i) {
+  if (!(State.sendQueue || [])[i]) return;
+  State.sendQueue.splice(i, 1);
+  renderSendQueue();
+  saveChat();
+  toast("已取消发送");
 }
 
 /**
@@ -3860,8 +3954,18 @@ async function agentLoop(userText, images) {
     } catch (e) { warnCtx("TaskInbox.finish", e); }
     saveChat();
     refreshTree();
-    // 排队的消息在本轮结束后自动接着发（0.42.0）
-    drainSendQueue();
+    // 收尾后接着发谁：**引导打断的优先**（0.45.0，刚插进来的、用户要立刻看到），
+    // 没有才轮到排队的（0.42.0）。两条路不能合并——guidePending 那条跑完后
+    // 它自己的 finally 会回来调 drainSendQueue，队列不会丢。
+    const guided = State.guidePending;
+    if (guided) {
+      State.guidePending = null;
+      setTimeout(() => {
+        try { agentLoop(guided.text, guided.images || null); } catch (e) { warnCtx("guidePending", e); }
+      }, 250);
+    } else {
+      drainSendQueue();
+    }
   }
 }
 
@@ -6561,6 +6665,29 @@ function bindEvents() {
     toast(`已排队（第 ${State.sendQueue.length} 条）· 本轮结束后自动发送`);
   }
 
+  /**
+   * 引导开 + 运行中按 ⏎：中断当前任务，立刻把这条发出去（0.45.0）。
+   *
+   * 不能在这里直接 `agentLoop()`——此刻上一轮还在收尾（写回执、存档），
+   * 两边会抢同一个会话。所以先把消息挂到 `State.guidePending`，
+   * 由 agentLoop 的 `finally` 接手起跑；那一轮的 finally 里会优先它、其次才轮到排队的。
+   */
+  async function immediateGuide() {
+    const msg = await buildOutgoingMessage();
+    if (!msg) {
+      const row = $("chatInputRow");
+      row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
+      toast("引导开：输入内容按 ⏎ 立即发送；点「停止」才中断任务");
+      return;
+    }
+    $("chatInput").value = "";
+    if (!State.agentRunning) { agentLoop(msg.text, msg.images); return; }
+    State.guidePending = { text: msg.text, images: msg.images || null };
+    saveChat();
+    toast("⚡ 已打断当前任务，改发你这条");
+    abortAgent();
+  }
+
   // 聊天发送（优先级：待回答的计划审批 > 待回答的 AI 提问 > 新任务）
   $("btnSend").onclick = async () => {
     // 运行中该键已切成「停止」：点它 = 中断任务（UX 改造 P1-1）。
@@ -6941,10 +7068,12 @@ function bindEvents() {
   $("chatInput").addEventListener("keydown", (e) => {
     if (!shouldSendOnKey(e)) return;
     e.preventDefault();
-    // 任务运行中：⏎ 改为「排队」，不再直接中断任务（0.42.0）。
+    // 任务运行中：⏎ 走哪条路由**引导开关**决定（0.45.0）——
+    //   亮 = 立即发（打断当前任务）；灭 = 排队等本轮结束（0.42.0 起的行为，默认）。
     // 计划审批 / AI 提问挂起时仍走原路——那时 ⏎ 是「回答」，不是「新任务」。
     if (State.agentRunning && !pendingAsk && !pendingPlan) {
-      queueCurrentMessage();
+      if (sendRoute(true, State.guideNow) === "guide") immediateGuide();
+      else queueCurrentMessage();
       return;
     }
     $("btnSend").click();

@@ -444,6 +444,25 @@ body.resizing iframe, body.resizing .CodeMirror { pointer-events: none; }
 }
 .planToggle button.active { background: var(--c-warn); color: var(--c-on-accent); }
 #btnAct.active { background: var(--c-ok); color: var(--c-on-accent); }
+/* 引导开关（0.45.0）：亮 = 按 ⏎ 立即发（中断当前任务）；灭 = 排队等本轮结束。
+   圆点是「亮/熄」的视觉本体——用户说的是「亮起/熄灭」，只靠底色不够直白 */
+#btnGuide {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--c-border); border-radius: 6px;
+  padding: 4px 9px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+  background: var(--c-bg); color: var(--c-text-muted2);
+}
+#btnGuide .gd {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--c-text-muted2); opacity: .4;
+}
+#btnGuide.on {
+  background: var(--c-accent); color: var(--c-on-accent); border-color: var(--c-accent);
+}
+#btnGuide.on .gd {
+  background: var(--c-on-accent); opacity: 1;
+  box-shadow: 0 0 6px var(--c-on-accent);
+}
 .planHint { font-size: 11px; color: var(--c-text-muted2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 🧠 上下文用量指示（仿 Cline ContextWindow）：靠右显示 */
 #ctxMeter { margin-left: auto; flex: none; font-size: 11px; color: var(--c-text-dim); white-space: nowrap; }
@@ -597,22 +616,25 @@ body.resizing iframe, body.resizing .CodeMirror { pointer-events: none; }
 }
 .attachChip .attachX:active { color: var(--c-danger); }
 
-/* 排队待发消息条（0.42.0）：与附件条同排，虚线边框区分"还没真发出去" */
-#sendQueue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#sendQueue .qLabel { font-size: 11.5px; color: var(--c-text-muted2); flex: none; }
-#sendQueue .qChip {
-  display: inline-flex; align-items: center; gap: 5px;
-  background: var(--c-panel); border: 1px dashed var(--c-border-strong); border-radius: 12px;
-  padding: 4px 8px 4px 10px; font-size: 12px; max-width: 260px;
+/* 排队待发消息（0.45.0 改版）：每条是一张卡片 + 三个处理按钮。
+   虚线边框 = 还没真发出去；纵向堆叠是因为一条消息要放三个按钮，横排胶囊塞不下 */
+#sendQueue { display: flex; flex-direction: column; gap: 6px; }
+#sendQueue .qLabel { font-size: 11.5px; color: var(--c-text-muted2); }
+#sendQueue .qCard {
+  background: var(--c-panel); border: 1px dashed var(--c-border-strong);
+  border-radius: 8px; padding: 6px 8px;
+  display: flex; flex-direction: column; gap: 5px;
 }
 #sendQueue .qText {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text);
+  font-size: 12px; color: var(--c-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-#sendQueue .qX {
-  border: none; background: transparent; color: var(--c-text-muted2);
-  padding: 0 2px; font-size: 12px; flex: none;
+#sendQueue .qActs { display: flex; gap: 6px; flex-wrap: wrap; }
+#sendQueue .qActs button {
+  font-size: 11px; padding: 3px 9px; border-radius: 5px; flex: none;
+  background: var(--c-bg); border: 1px solid var(--c-border-strong); color: var(--c-text);
 }
-#sendQueue .qX:active { color: var(--c-danger); }
+#sendQueue .qActs button:active { background: var(--c-elev); }
 
 /* 可视化目录选择器（新建/打开项目） */
 .dirPickerBox { max-width: 480px !important; width: 92% !important; }

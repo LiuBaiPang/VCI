@@ -11,6 +11,10 @@ import { extractFunction, loadSource } from "./load-app-fns.mjs";
 const src = loadSource();
 const classifyLlmFailure = eval(`(${extractFunction(src, "classifyLlmFailure")})`);
 const llmRetryDelay = eval(`(${extractFunction(src, "llmRetryDelay")})`);
+// 「停止后不许重试」这条不变量长在 callLLM 里，得把它整只抠出来才能测。
+// extractFunction 从 `function callLLM(` 开始切，**会把 async 关键字切掉**，
+// 不补回去的话函数体里的 await 直接 SyntaxError。
+const callLLM = eval(`(async ${extractFunction(src, "callLLM")})`);
 
 const retryable = (res) => classifyLlmFailure(res).retryable;
 
@@ -49,4 +53,62 @@ test("退避是指数的，且带随机抖动（防同时醒来再撞限流）",
   const seen = new Set();
   for (let i = 0; i < 20; i++) seen.add(llmRetryDelay(0));
   assert.ok(seen.size > 1, "20 次抽样应出现不同延迟（否则抖动没生效）");
+});
+
+/**
+ * 停止 / 立即引导 之后**绝不许再重试**。
+ *
+ * 背景：点「停止」会 cancelInflight 掐掉在途请求 → 返回 status -1 →
+ * 被 classifyLlmFailure 判成「网络错误·可重试」→ 于是又发一次。
+ * 结果是打断要等重试耗尽才生效，观感正是「点了没反应」
+ * （0.40.0 加重试时把停止的响应性弄丢了）。这条测试盯着那个回归。
+ */
+test("agentAbort 后 callLLM 不再发第二次请求", async () => {
+  const real = {
+    getApiConfig: globalThis.getApiConfig, AGENT_TOOLS: globalThis.AGENT_TOOLS,
+    Bridge: globalThis.Bridge, State: globalThis.State, warnCtx: globalThis.warnCtx,
+    recordCacheUsage: globalThis.recordCacheUsage, normalizeLlmMessage: globalThis.normalizeLlmMessage,
+  };
+  let calls = 0;
+  globalThis.getApiConfig = () => ({ baseUrl: "http://x/v1", apiKey: "k", model: "m",
+    temperature: 0.3, contextWindow: 64000, maxTokens: 0, maxRounds: 40, reqTimeout: 30, vision: false });
+  globalThis.AGENT_TOOLS = [];
+  globalThis.State = { agentAbort: false };
+  globalThis.warnCtx = () => {};
+  globalThis.recordCacheUsage = () => {};
+  globalThis.normalizeLlmMessage = (d) => d;
+  globalThis.Bridge = {
+    // 模拟「在途请求被 cancelInflight 掐掉」：返回可重试的 status -1，并置起中止标志
+    httpPost: async () => { calls++; globalThis.State.agentAbort = true; return { status: -1, error: "Canceled" }; },
+  };
+  try {
+    await assert.rejects(() => callLLM([{ role: "user", content: "hi" }]), /已被用户中断/,
+      "应以「已被用户中断」结束，而不是走完重试");
+    assert.equal(calls, 1, "★ 只许发 1 次——再发一次就是「点了停止还在跑」");
+  } finally {
+    Object.assign(globalThis, real);
+  }
+});
+
+test("对照组：没有中止标志时，可重试失败仍然重试满 3 次", async () => {
+  const real = {
+    getApiConfig: globalThis.getApiConfig, AGENT_TOOLS: globalThis.AGENT_TOOLS,
+    Bridge: globalThis.Bridge, State: globalThis.State, warnCtx: globalThis.warnCtx,
+    recordCacheUsage: globalThis.recordCacheUsage, normalizeLlmMessage: globalThis.normalizeLlmMessage,
+  };
+  let calls = 0;
+  globalThis.getApiConfig = () => ({ baseUrl: "http://x/v1", apiKey: "k", model: "m",
+    temperature: 0.3, contextWindow: 64000, maxTokens: 0, maxRounds: 40, reqTimeout: 30, vision: false });
+  globalThis.AGENT_TOOLS = [];
+  globalThis.State = { agentAbort: false };
+  globalThis.warnCtx = () => {};
+  globalThis.recordCacheUsage = () => {};
+  globalThis.normalizeLlmMessage = (d) => d;
+  globalThis.Bridge = { httpPost: async () => { calls++; return { status: -1, error: "boom" }; } };
+  try {
+    await assert.rejects(() => callLLM([{ role: "user", content: "hi" }]), /网络错误/);
+    assert.equal(calls, 3, "没中止就该重试满 3 次（否则一次抖动就断整轮任务）");
+  } finally {
+    Object.assign(globalThis, real);
+  }
 });
