@@ -33,6 +33,31 @@ export function extractConst(src, name) {
   return m[0];
 }
 
+/**
+ * 抽取 `const NAME = <值>`，值可以是对象字面量。
+ * 与 extractConst 的区别：对象体内有分号（语句），`[^;]+` 会提前截断，
+ * 所以这里用**括号配平**找结束位置；不是 `{` 开头就退化为读到分号。
+ */
+export function extractAssignment(src, name) {
+  const head = src.search(new RegExp(`(?:const|let|var)\\s+${name}\\s*=`));
+  if (head < 0) throw new Error(`找不到 ${name} 的赋值`);
+  const eq = src.indexOf("=", head);
+  let i = eq + 1;
+  while (i < src.length && /\s/.test(src[i])) i++;
+  if (src[i] !== "{") {
+    const semi = src.indexOf(";", i);
+    if (semi < 0) throw new Error(`${name} 的值既不是对象也没有结束分号`);
+    return src.slice(head, semi + 1);
+  }
+  let depth = 0, end = -1;
+  for (; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") { depth--; if (depth === 0) { end = i; break; } }
+  }
+  if (end < 0) throw new Error(`${name} 括号不配平`);
+  return src.slice(head, end + 1);
+}
+
 export function loadSource() {
   return fs.readFileSync(APP_JS, "utf8");
 }

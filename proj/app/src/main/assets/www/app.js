@@ -354,6 +354,7 @@ const State = {
   sessionId: "",      // 当前会话 id（chats/<id>.json）
   sessionCreated: 0,  // 当前会话创建时间
   fileClipboard: null, // W5：文件剪贴板 {path, mode:'copy'|'cut'}
+  sendQueue: [],       // 0.42.0 运行中排队待发：[{text, images?, at}]（images 只在内存，不落盘）
 };
 
 // ---------- 工具函数 ----------
@@ -420,6 +421,109 @@ async function installTerminalEnv() {
     const b = $("btnEnvInstall");
     if (b) b.onclick = installTerminalEnv;
   }
+}
+
+// ---------- 软件更新提醒（0.42.0） ----------
+/**
+ * 查 GitHub Releases 有没有新版。三条硬约束：
+ *  1) **静默失败**——断网 / 被墙 / 限流一律不打扰用户；更新提醒是锦上添花，不是开机自检项；
+ *  2) **6 小时最多查一次**——未认证的 GitHub API 每 IP 每小时只有 60 次配额；
+ *  3) **忽略过的版本不再提醒**，否则同一条会天天弹到用户烦。
+ */
+const UPDATE_CHECK = {
+  api: "https://api.github.com/repos/LiuBaiPang/VCI/releases/latest",
+  // 直连 api.github.com 在国内常不通 → 复用终端环境那套镜像前缀（ghfast.top 等）
+  mirrors: ["https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/"],
+  intervalMs: 6 * 3600 * 1000,
+  timeoutSec: 12,
+};
+
+/** "v0.42.0" / "0.42.0" → [0,42,0]；认不出返回 null（宁可不提醒，也不误报） */
+function parseVersionTag(tag) {
+  const m = String(tag == null ? "" : tag).trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/i);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2] || 0), Number(m[3] || 0)];
+}
+
+/** latest 是否比 current 新（逐段数值比；任一端认不出 → false，不误报） */
+function isNewerVersion(latest, current) {
+  const a = parseVersionTag(latest), b = parseVersionTag(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/** 依次尝试直连与镜像，返回第一个可解析的 release 对象；全失败返回 null */
+async function fetchLatestRelease() {
+  const urls = [UPDATE_CHECK.api].concat(UPDATE_CHECK.mirrors.map(m => m + UPDATE_CHECK.api));
+  for (const u of urls) {
+    try {
+      const r = await Bridge.httpGet(u, { "Accept": "application/vnd.github+json" }, UPDATE_CHECK.timeoutSec);
+      if (!r || Number(r.status) !== 200 || !r.body) continue;
+      const j = JSON.parse(r.body);
+      if (j && j.tag_name) return j;
+    } catch (e) { /* 换下一个源 */ }
+  }
+  return null;
+}
+
+/** 顶部更新横幅（自绘，复用 envBanner 那套位置；不与环境提示条抢同一个节点） */
+function showUpdateBanner(rel, latest, cur) {
+  const b = $("updateBanner");
+  if (!b) return;
+  b.innerHTML = "";
+  const span = document.createElement("span");
+  span.className = "uText";
+  span.textContent = `⬆️ 发现新版本 v${latest}（当前 v${cur}）` + (rel.name ? " · " + rel.name : "");
+  const go = document.createElement("button");
+  go.textContent = "查看 / 下载";
+  go.onclick = () => {
+    try {
+      AndroidBridge.webOpen(rel.html_url || "https://github.com/LiuBaiPang/VCI/releases/latest");
+    } catch (e) { warnCtx("update.open", e); }
+  };
+  const no = document.createElement("button");
+  no.textContent = "忽略此版本";
+  no.onclick = () => {
+    try { localStorage.setItem("vci.update.dismissed", latest); } catch (e) {}
+    b.classList.add("hidden");
+    toast("已忽略 v" + latest);
+  };
+  const x = document.createElement("button");
+  x.className = "uX";
+  x.textContent = "✕";
+  x.title = "仅本次隐藏";
+  x.onclick = () => b.classList.add("hidden");
+  b.appendChild(span); b.appendChild(go); b.appendChild(no); b.appendChild(x);
+  b.classList.remove("hidden");
+}
+
+async function checkForUpdate(opts) {
+  const manual = !!(opts && opts.manual);
+  try {
+    if (State.agentRunning) { // 检查会占用 _curHttp，别和任务抢「停止」的取消通道
+      if (manual) toast("任务运行中，等本轮结束再检查更新");
+      return;
+    }
+    const cur = String(AndroidBridge.getAppVersion() || "");
+    if (!parseVersionTag(cur)) return; // PC 桥 / 未知版本不比
+    const last = Number(localStorage.getItem("vci.update.lastAt") || 0);
+    if (!manual && Date.now() - last < UPDATE_CHECK.intervalMs) return;
+    try { localStorage.setItem("vci.update.lastAt", String(Date.now())); } catch (e) {}
+    if (manual) toast("正在检查更新…");
+    const rel = await fetchLatestRelease();
+    if (!rel) {
+      if (manual) toast("检查更新失败：网络不通或 GitHub 不可达");
+      return;
+    }
+    const latest = String(rel.tag_name || "").replace(/^v/i, "");
+    if (!isNewerVersion(latest, cur)) {
+      if (manual) toast(`已是最新版本（v${cur}）`);
+      return;
+    }
+    if (!manual && localStorage.getItem("vci.update.dismissed") === latest) return;
+    showUpdateBanner(rel, latest, cur);
+  } catch (e) { warnCtx("checkForUpdate", e); }
 }
 
 // ---------- 文件树 ----------
@@ -856,6 +960,9 @@ function saveChat() {
       title: sessionTitle(),
       created: State.sessionCreated,
       messages: State.chatHistory,
+      // 排队消息跟着会话走：进程被杀后回来还能看到自己排了什么（0.42.0）
+      // 图片 dataURL 不落盘——会把会话文件撑爆，且正文里已带 [附件] 路径行
+      sendQueue: (State.sendQueue || []).map(q => ({ text: q.text, at: q.at })),
     }));
     // 索引（upsert）
     const idx = loadSessionIndex();
@@ -934,6 +1041,8 @@ async function newChat() {
   State.sessionId = "s" + Date.now();
   State.sessionCreated = Date.now();
   State.chatHistory = [];
+  State.sendQueue = [];
+  renderSendQueue();
   $("chatLog").innerHTML = "";
   addMsg("assistant", "🆕 新对话已开始。历史对话可在上方 ☰ 中查看切换。");
   saveChat(); // 立即建档，让列表里出现该会话
@@ -1011,6 +1120,8 @@ function renderHistoryMsg(m) {
 
 function loadChat() {
   State.chatHistory = [];
+  State.sendQueue = []; // 换会话就换队列，不能把 A 会话的消息发进 B 会话
+  renderSendQueue();
   $("chatLog").innerHTML = "";
   hidePlanChip(); // 换会话后旧的“计划待批准”提示不再适用（P2-1）
   try { $("chatJump")?.classList.add("hidden"); } catch (e) {}
@@ -1019,6 +1130,8 @@ function loadChat() {
   if (r.ok) {
     try {
       const data = JSON.parse(r.content);
+      State.sendQueue = normalizeSendQueue(data && data.sendQueue);
+      renderSendQueue();
       const hist = Array.isArray(data) ? data : data.messages;
       if (Array.isArray(hist) && hist.length) {
         State.chatHistory = hist;
@@ -3164,14 +3277,206 @@ function refreshTreeSoon() {
   treeRefreshTimer = setTimeout(refreshTree, 800);
 }
 
+/**
+ * 任务收件箱（P4-⑫ · 0.41.0）
+ *
+ * 解决什么：进程被系统杀掉后回来，用户面对的是一段"看起来还在"的对话，却不知道
+ * 刚才那个任务是死是活——这是 0.32.1 修「退后台被打断」之后剩下的另一半问题：
+ * **打断可以接受，不知道结果不可接受**。
+ *
+ * 与 saveChat 的分工（两者不可互相替代）：
+ *   saveChat   → 存**对话内容**，防"输出丢了"
+ *   TaskInbox  → 存**任务生命周期**，防"不知道任务怎么了"
+ *                （对话能恢复 ≠ 用户知道该接着干什么）
+ *
+ * 落盘位置：`<工作区>/.vci/tasks/`
+ *   _active.json     任务进行中的标记；进程若被杀，它会留下来 → 下次启动判定为"中断"
+ *   receipts.json    任务回执（成功/失败 + 轮数 + 摘要），最多留 20 条
+ * "是否已看过"记在 localStorage（按工作区隔离），避免每次启动都重复播报。
+ */
+const TaskInbox = {
+  base(ws) { return (ws || State.workspace || "") + "/.vci/tasks"; },
+
+  _read(p) {
+    try { const r = Bridge.fsRead(p); return r.ok ? JSON.parse(r.content) : null; }
+    catch (e) { warnCtx("TaskInbox.read", e); return null; }
+  },
+  _write(p, obj) {
+    try { Bridge.fsWrite(p, JSON.stringify(obj)); return true; }
+    catch (e) { warnCtx("TaskInbox.write", e); return false; }
+  },
+
+  /** 任务开始：留下"在跑"标记 */
+  begin(brief) {
+    const ws = State.workspace; if (!ws) return;
+    this._write(this.base(ws) + "/_active.json", {
+      brief: String(brief || ""), sessionId: State.sessionId, ws,
+      startedAt: Date.now(), rounds: 0,
+    });
+  },
+
+  /** 每轮刷新进度（调用方负责节流）：进程被杀时至少知道断在第几轮 */
+  progress(round) {
+    const ws = State.workspace; if (!ws) return;
+    const p = this.base(ws) + "/_active.json";
+    const a = this._read(p); if (!a) return;
+    a.rounds = round; a.updatedAt = Date.now();
+    this._write(p, a);
+  },
+
+  /** 任务终态：写回执 + 清标记。ok/detail 用于回执摘要 */
+  finish(ok, detail) {
+    const ws = State.workspace; if (!ws) return null;
+    const base = this.base(ws);
+    const a = this._read(base + "/_active.json") || {};
+    const receipt = {
+      brief: a.brief || "", sessionId: a.sessionId || State.sessionId || "", ws,
+      startedAt: a.startedAt || Date.now(), finishedAt: Date.now(),
+      rounds: a.rounds || 0, ok: !!ok, detail: String(detail || "").slice(0, 300),
+    };
+    try {
+      const list = this._read(base + "/receipts.json") || [];
+      list.push(receipt);
+      while (list.length > 20) list.shift(); // 只留最近 20 条，别把工作区塞满
+      this._write(base + "/receipts.json", list);
+    } catch (e) { warnCtx("TaskInbox.finish", e); }
+    try { Bridge.fsDelete(base + "/_active.json"); } catch (e) {}
+    return receipt;
+  },
+
+  /**
+   * 启动时扫描。返回：
+   *   interrupted —— _active 还在 = 上次没走到 finish = 进程被杀在半路
+   *   receipts    —— 自上次"看过"以来新完成的任务（最多展示 3 条，避免刷屏）
+   */
+  scan() {
+    const ws = State.workspace;
+    if (!ws) return { interrupted: null, receipts: [] };
+    const base = this.base(ws);
+    const active = this._read(base + "/_active.json");
+    let all = [];
+    try { all = this._read(base + "/receipts.json") || []; } catch (e) {}
+    const seenKey = "vci.taskInbox.seen:" + ws;
+    const seen = Number(localStorage.getItem(seenKey) || 0);
+    const pending = all.filter(r => (r.finishedAt || 0) > seen).slice(-3);
+    if (all.length) { try { localStorage.setItem(seenKey, String(Date.now())); } catch (e) {} }
+    return { interrupted: active, receipts: pending };
+  },
+};
+
+/** 启动时把"上次任务怎么了"递到聊天里（收件箱式交付） */
+// ---------- 发送排队（0.42.0） ----------
+/**
+ * 任务运行中按 ⏎ 不再直接中断任务：先把消息排队，本轮跑完自动接着发。
+ *
+ * 为什么要有：运行中发送键已切成「停止」，用户打完一段话按回车 = 误杀任务，
+ * 而那句话还留在输入框里，观感是「我发了但它没反应」——既丢了任务也丢了消息。
+ * 引导与排队两件事一起做：有内容 → 排队并明说；没内容 → 提示怎么做，而不是默默停掉。
+ */
+const SEND_QUEUE_MAX = 20;
+
+/** 规范化从会话文件恢复的队列：只认字符串正文、丢空的、按上限截断（坏数据不能带崩启动） */
+function normalizeSendQueue(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const it of raw) {
+    if (!it || typeof it !== "object") continue;
+    const text = typeof it.text === "string" ? it.text.trim() : "";
+    if (!text) continue;
+    out.push({ text, at: Number(it.at) > 0 ? Number(it.at) : Date.now() });
+    if (out.length >= SEND_QUEUE_MAX) break;
+  }
+  return out;
+}
+
+/** 排队条：与附件条同一套胶囊样式，可单条移出 */
+function renderSendQueue() {
+  const box = $("sendQueue");
+  if (!box) return;
+  const q = State.sendQueue || [];
+  if (!q.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  box.classList.remove("hidden");
+  box.innerHTML = "";
+  const label = document.createElement("span");
+  label.className = "qLabel";
+  label.textContent = `📤 排队 ${q.length} 条 · 本轮结束自动发送`;
+  box.appendChild(label);
+  q.forEach((item, i) => {
+    const chip = document.createElement("span");
+    chip.className = "qChip";
+    const flat = String(item.text).replace(/\s+/g, " ");
+    const t = document.createElement("span");
+    t.className = "qText";
+    t.textContent = flat.length > 40 ? flat.slice(0, 40) + "…" : flat;
+    t.title = flat; // 用属性赋值而不是拼 HTML：正文里可能带引号
+    const x = document.createElement("button");
+    x.className = "qX";
+    x.textContent = "✕";
+    x.title = "移出队列";
+    x.onclick = () => { State.sendQueue.splice(i, 1); renderSendQueue(); saveChat(); };
+    chip.appendChild(t);
+    chip.appendChild(x);
+    box.appendChild(chip);
+  });
+}
+
+/**
+ * 上一轮跑完 → 取队列第一条接着发（在 agentLoop 的 finally 里调）。
+ * 注意：**先等到真正要发的那一刻才 shift**——如果先出队再延迟启动，
+ * 期间用户手动开了新任务，那条消息就凭空消失了。
+ */
+function drainSendQueue() {
+  try {
+    if (State.agentRunning || pendingAsk || pendingPlan) return;
+    if (!(State.sendQueue || []).length) return;
+    setTimeout(() => {
+      try {
+        if (State.agentRunning || pendingAsk || pendingPlan) return;
+        const next = State.sendQueue.shift();
+        if (!next) return;
+        renderSendQueue();
+        saveChat();
+        agentLoop(next.text, next.images || null);
+      } catch (e) { warnCtx("drainSendQueue", e); }
+    }, 400);
+  } catch (e) { warnCtx("drainSendQueue", e); }
+}
+
+function deliverTaskInbox() {
+  try {
+    if (!State.workspace) return;
+    const { interrupted, receipts } = TaskInbox.scan();
+    if (interrupted) {
+      addMsg("assistant",
+        "⚠️ **上次任务没能跑完**（进程在半路被系统回收）\n\n" +
+        `- 任务：${interrupted.brief || "（未记录）"}\n` +
+        `- 已进行到第 ${interrupted.rounds || 0} 轮\n` +
+        "- 对话内容已存档，直接发「继续」即可接着跑");
+    }
+    for (const r of receipts) {
+      addMsg("assistant",
+        `${r.ok ? "✅" : "❌"} **上次任务${r.ok ? "已完成" : "未完成"}**\n\n` +
+        `- 任务：${r.brief || "（未记录）"}\n` +
+        `- 共 ${r.rounds} 轮` + (r.detail ? `\n- ${r.detail}` : ""));
+    }
+  } catch (e) { warnCtx("deliverTaskInbox", e); }
+}
+
 async function agentLoop(userText, images) {
   State.agentRunning = true;
   State.agentAbort = false;
   syncAgentButtons();
+  // 引导：开跑时输入框里还留着字，说明用户想接着说 —— 告诉他按 ⏎ 是排队，不是中断
+  try {
+    if ($("chatInput") && $("chatInput").value.trim()) {
+      toast("任务运行中 · 按 ⏎ 把这段排队，本轮结束后自动发送");
+    }
+  } catch (e) {}
 
   // 超级岛状态 1：运行中（非小米设备自动降级为普通进度通知）
   const taskBrief = userText.length > 40 ? userText.slice(0, 38) + "…" : userText;
   try { Bridge.focusStart("⚙️ AI 正在执行", taskBrief); } catch (e) {}
+  try { TaskInbox.begin(taskBrief); } catch (e) { warnCtx("TaskInbox.begin", e); } // 留"在跑"标记，进程被杀时下次启动能判定为中断
 
   const userBubble = addMsg("user", userText);
   if (images && images.length) {
@@ -3300,6 +3605,7 @@ async function agentLoop(userText, images) {
 
       if (State.agentAbort) break;
       round++;
+      try { TaskInbox.progress(round); } catch (e) {} // 断在第几轮要有据可查（P4-⑫）
       // 下一轮：新开思考气泡（本轮气泡已成为历史，永不覆盖）
       thinking = addMsg("assistant", "思考中…");
       thinkingMsg = thinking.closest(".msg");
@@ -3340,8 +3646,18 @@ async function agentLoop(userText, images) {
         m.content = texts.join("\n") + (nImg ? `\n[${nImg} 张图片已在本次任务中发送给模型，文件路径见上文 [附件] 行]` : "");
       }
     }
+    // 任务终态 → 写回执并清掉"在跑"标记（P4-⑫）。
+    // 必须在 saveChat 之前：回执里带的轮数来自 _active.json，而 finish 会删掉它。
+    try {
+      TaskInbox.finish(
+        !loopError && !State.agentAbort,
+        loopError ? String(loopError.message || loopError)
+          : (State.agentAbort ? "已手动停止" : "任务完成"));
+    } catch (e) { warnCtx("TaskInbox.finish", e); }
     saveChat();
     refreshTree();
+    // 排队的消息在本轮结束后自动接着发（0.42.0）
+    drainSendQueue();
   }
 }
 
@@ -4460,6 +4776,11 @@ function initSettings() {
     $("appVersion").textContent = /-pc/i.test(v)
       ? "VCI 工作台 · PC 模式（桥 " + v + "）"
       : "VCI 工作台 v" + v;
+  } catch (e) {}
+  // 手动检查更新（0.42.0）：自动检查 6 小时才一次，这里给个随时可点的入口
+  try {
+    const ub = $("btnCheckUpdate");
+    if (ub) ub.onclick = () => { checkForUpdate({ manual: true }); };
   } catch (e) {}
 }
 
@@ -5975,18 +6296,15 @@ function bindEvents() {
     return { images, errors };
   }
 
-  // 聊天发送（优先级：待回答的计划审批 > 待回答的 AI 提问 > 新任务）
-  $("btnSend").onclick = async () => {
-    // 运行中该键已切成「停止」：点它（或按 Enter）= 中断任务（UX 改造 P1-1）
-    if ($("btnSend").classList.contains("asStop")) { abortAgent(); return; }
+  /**
+   * 组装一条待发消息：收集附件/图片、把附件路径写进正文、补上挂起的圈选截图。
+   * 抽出来是因为「正常发送」和「运行中排队」必须走同一套规则——
+   * 少抽一处就会留下"排队的消息没有附件"这种只在一半路径上出现的 bug。
+   * 返回 {text, images}；没有内容返回 null（由调用方决定抖动还是提示）。
+   */
+  async function buildOutgoingMessage() {
     let text = $("chatInput").value.trim();
-    // 空输入不再静默无反应：轻晃输入框 + 浮动提示（UX 改造 P1-1）
-    if (!text && !State.attachments.length) {
-      const row = $("chatInputRow");
-      row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
-      toast("先输入点内容（或添加附件）再发送");
-      return;
-    }
+    if (!text && !State.attachments.length) return null;
     let images = null;
     const mayHaveImage = State.attachments.length ||
       /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)(\?|#|\s|$)/i.test(text);
@@ -6015,7 +6333,43 @@ function bindEvents() {
       images = (images || []).concat(pendingSpecImages);
       pendingSpecImages = null;
     }
-    if (!text) return;
+    if (!text) return null;
+    return { text, images };
+  }
+
+  /** 运行中按 ⏎：排队而不是中断（0.42.0）。空输入给引导，不默默停任务 */
+  async function queueCurrentMessage() {
+    const msg = await buildOutgoingMessage();
+    if (!msg) {
+      const row = $("chatInputRow");
+      row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
+      toast("任务运行中 · 输入内容按 ⏎ 排队发送；点「停止」才会中断任务");
+      return;
+    }
+    if (State.sendQueue.length >= SEND_QUEUE_MAX) {
+      toast(`队列已满（${SEND_QUEUE_MAX} 条），先移除几条再排`);
+      return;
+    }
+    State.sendQueue.push({ text: msg.text, images: msg.images || null, at: Date.now() });
+    $("chatInput").value = "";
+    renderSendQueue();
+    saveChat();
+    toast(`已排队（第 ${State.sendQueue.length} 条）· 本轮结束后自动发送`);
+  }
+
+  // 聊天发送（优先级：待回答的计划审批 > 待回答的 AI 提问 > 新任务）
+  $("btnSend").onclick = async () => {
+    // 运行中该键已切成「停止」：点它 = 中断任务（UX 改造 P1-1）。
+    // 排队走的是 ⏎ 键路径（见下面的 keydown），按钮语义保持"所见即所得"。
+    if ($("btnSend").classList.contains("asStop")) { abortAgent(); return; }
+    const msg = await buildOutgoingMessage();
+    if (!msg) {
+      const row = $("chatInputRow");
+      row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
+      toast("先输入点内容（或添加附件）再发送");
+      return;
+    }
+    const { text, images } = msg;
     if (pendingPlan) {
       $("chatInput").value = "";
       pendingPlan.resolve("用户对计划提出修改意见：" + text + "。请修订后再次 present_plan。");
@@ -6383,6 +6737,12 @@ function bindEvents() {
   $("chatInput").addEventListener("keydown", (e) => {
     if (!shouldSendOnKey(e)) return;
     e.preventDefault();
+    // 任务运行中：⏎ 改为「排队」，不再直接中断任务（0.42.0）。
+    // 计划审批 / AI 提问挂起时仍走原路——那时 ⏎ 是「回答」，不是「新任务」。
+    if (State.agentRunning && !pendingAsk && !pendingPlan) {
+      queueCurrentMessage();
+      return;
+    }
     $("btnSend").click();
   });
   // 回到底部按钮（P2-1）：贴底自动隐藏，翻历史时浮出
@@ -6684,4 +7044,7 @@ window.addEventListener("load", async () => {
   restoreSession(); // 恢复上次的会话
   loadChat(); // 载入会话；无历史则显示欢迎
   loadProjectContext(); // 加载项目背景（.vci/context.md / README.md 等）
+  deliverTaskInbox(); // 收件箱式交付：告诉用户上次任务是中断了还是已完成（P4-⑫）
+  // 更新检查延后几秒：别和冷启动的存档恢复/环境自检抢 IO 与网络（0.42.0）
+  setTimeout(() => { checkForUpdate(); }, 5000);
 });

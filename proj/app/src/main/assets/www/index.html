@@ -36,6 +36,8 @@
 
 <!-- 环境提示条 -->
 <div id="envBanner" class="hidden"></div>
+<!-- 更新提醒条（0.42.0）：与环境条分开，两者可同时出现且互不覆盖 -->
+<div id="updateBanner" class="hidden"></div>
 
 <!-- 无限滑轨：模块在轨上横向拼接，视口左右滑动（类库乐队钢琴） -->
 <div id="viewport">
@@ -67,6 +69,8 @@
       <div id="planChip" class="hidden">📋 计划已生成 · 等你批准 —— 点此查看</div>
       <div id="chatInputRow">
         <div id="attachBar" class="hidden"></div>
+        <!-- 排队待发消息（0.42.0）：任务运行中按 ⏎ 收进来，本轮结束自动接着发 -->
+        <div id="sendQueue" class="hidden"></div>
         <textarea id="chatInput" placeholder="描述你想构建的东西，例如：用 Node.js 写一个待办事项后端 API，带前端页面"></textarea>
         <div class="chatBtns">
           <button id="btnAttach" title="添加图片/文件附件">＋</button>
@@ -448,8 +452,11 @@
             <button id="btnCleanJunk">🧹 清理垃圾文件</button>
           </div>
         </div>
-        <div class="setRow" data-kw="版本 version 关于 update">
-          <div id="appVersion"></div>
+        <div class="setRow" data-kw="版本 version 关于 update 更新 检查">
+          <div class="row">
+            <div id="appVersion"></div>
+            <button id="btnCheckUpdate">检查更新</button>
+          </div>
         </div>
         <div class="setRow" data-kw="提示 工具调用 function calling 模型要求">
           <p class="hint">需选择支持「工具调用 (function calling)」的模型，Agent 才能自动读写文件、执行命令。</p>

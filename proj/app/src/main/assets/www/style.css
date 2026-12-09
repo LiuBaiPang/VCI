@@ -81,6 +81,20 @@ input, textarea, select {
 }
 #envBanner button { margin-left: 8px; padding: 3px 8px; font-size: 12px; }
 
+/* 更新提醒条（0.42.0）：与环境条同位置、不同色调，两者可同时出现且互不覆盖 */
+#updateBanner {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: var(--c-bubble-ai); color: var(--c-text); padding: 8px 12px;
+  font-size: 12px; line-height: 1.5; border-bottom: 1px solid var(--c-border-strong);
+}
+#updateBanner .uText { flex: 1 1 220px; min-width: 0; }
+#updateBanner button {
+  padding: 3px 10px; font-size: 12px; border-radius: 6px; flex: none;
+  background: var(--c-panel); border: 1px solid var(--c-border-strong); color: var(--c-text);
+}
+#updateBanner button:active { background: var(--c-elev); }
+#updateBanner .uX { margin-left: auto; background: transparent; border: none; color: var(--c-text-muted2); padding: 0 4px; }
+
 /* 插件条：已装载插件胶囊列表 */
 #pluginBar {
   display: flex; gap: 6px; padding: 4px 10px; align-items: center;
@@ -572,6 +586,23 @@ body.resizing iframe, body.resizing .CodeMirror { pointer-events: none; }
   padding: 0 2px; font-size: 12px; flex: none;
 }
 .attachChip .attachX:active { color: var(--c-danger); }
+
+/* 排队待发消息条（0.42.0）：与附件条同排，虚线边框区分"还没真发出去" */
+#sendQueue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#sendQueue .qLabel { font-size: 11.5px; color: var(--c-text-muted2); flex: none; }
+#sendQueue .qChip {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: var(--c-panel); border: 1px dashed var(--c-border-strong); border-radius: 12px;
+  padding: 4px 8px 4px 10px; font-size: 12px; max-width: 260px;
+}
+#sendQueue .qText {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text);
+}
+#sendQueue .qX {
+  border: none; background: transparent; color: var(--c-text-muted2);
+  padding: 0 2px; font-size: 12px; flex: none;
+}
+#sendQueue .qX:active { color: var(--c-danger); }
 
 /* 可视化目录选择器（新建/打开项目） */
 .dirPickerBox { max-width: 480px !important; width: 92% !important; }
