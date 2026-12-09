@@ -24,6 +24,15 @@
 - **产出**：`apk产出/VCI工作台-v0.40.0-工程门禁与硬化-{release,debug}.apk`
   （另有同内容的 `v0.32.2-*` 中间产物，未提交未发布，仅留档）；
   报告 `apk产出/探索汇报/`。
+- **已提交并发布**：
+  - 提交 `57e6dec`（27 个文件：12 个 proj + 4 个门禁脚本与 8 个测试 + 4 份文档 + README），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.40.0 · 工程门禁与 agent 硬化](https://github.com/LiuBaiPang/VCI/releases/tag/v0.40.0)
+  - 附件：`VCI-Workbench-v0.40.0-release.apk`（33,174,115 字节，versionCode 100）；
+    资产名沿用英文，避开 GitHub 洗掉中文文件名的问题。
+  - tag `v0.40.0` 指向 `57e6dec`。
+- **验证**：`node tools/verify.mjs --build` 全量 **31/31 通过**；归档包单独复核 **18/18**。
+- **未做**：P4-⑫（任务可恢复 + 结果交付）留待单独一轮，先按《行为Spec》出规格再实现；
+  0.40.0 的改动**未在真机跑过完整任务**，需装 debug 包跑 2–3 个真实任务回归。
 
 ---
 
