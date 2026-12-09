@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-12-09 · 0.44.0：应用内更新——下载到 VCI更新/ + 一键安装（versionCode 104）
+
+- **来源**：0.43.0 发出后实测反馈——更新横幅的「查看 / 下载」按钮**点了没反应**。
+  原因是它跳**内置浏览器面板**，面板没起来时就什么都没发生。
+- **版本**：`versionName 0.43.0 → 0.44.0`、`versionCode 103 → 104`（A.B.C 规则 **B 段 +1**，新增能力）。
+- **改法**：主路径改成**直接把 APK 下到文件里**，下完给「立即安装」；
+  浏览器降级入口挪到失败态（「改用浏览器」），不再当主按钮。
+- **落盘**：`<工作区根目录>/VCI更新/`（用户选定），目录不存在就 `fsMkdir` 建。
+- **Kotlin 新增**：
+  - `httpDownload(reqId, url, destPath, expectBytes)` —— **流式**写盘。
+    不能复用 `httpGet`：它把整个 body 读成**字符串**，33MB 的 APK 会被 UTF-8 解码搅烂。
+    先写 `.part`，**字节数校验通过才改名**；进度节流 200ms；`downloadCancel` 可立即取消。
+  - `installApk(path)` —— 目标过 `resolveSafe`，走 FileProvider 授权 URI；
+    没开「安装未知应用」时**直接把开关页拉起来**，而不是弹个没下文的错误。
+  - Manifest 新增 `REQUEST_INSTALL_PACKAGES`（普通权限、装机即授予；用户仍需在系统里开一次开关）。
+- **网络**：直连 + 与终端环境同一套国内镜像（ghfast.top / gh-proxy.com / ghproxy.net）依次试。
+- **横幅状态机**：`ready → downloading（进度条 + 取消）→ done（立即安装）/ error（重试 · 改用浏览器）`。
+  进度**就地改文本与条宽**——重画整条横幅会把「取消」按钮换掉，正点的时候会点空。
+- **真机回归抓到并修掉一个真 bug**：重写横幅时丢了 `classList.remove("hidden")`，
+  按钮**在 DOM 里查得到**（只查按钮的单测会全绿）但用户什么都看不见，症状和「点了没反应」一模一样。
+  已补一条正对着它的回归测试（`update-download.test.mjs`）。
+- **验证（MuMu · CDP 驱动）**：
+  - 真下 **33,179,999 字节**，**SHA-256 与本地基线完全一致**（`4bdccadd…f056`），`.part` 已改名无残留；
+  - `installApk` 四条路径：越界 `/data/local/tmp` 拦截、文件不存在报错、
+    未授权 → **拉起「安装未知应用」开关页**、已授权 → **系统安装器弹出「要更新此应用吗？」**；
+  - 取消下载：状态回 `ready`、无 `.part` 残留、已下好的文件不受影响。
+- **验证**：`node tools/verify.mjs --build` 全量 **31/31 通过**；单测 64 → **73 个用例**；
+  两份归档 APK 各 **18/18** 断言通过。
+- **已提交并发布**：
+  - 提交 `6c23705`（18 个文件：Manifest + JsBridge + 2 个前端 + 1 个测试 + 10 个混淆资产 + 文档），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.44.0 · 应用内更新](https://github.com/LiuBaiPang/VCI/releases/tag/v0.44.0)
+  - 附件：`VCI-Workbench-v0.44.0-release.apk`（33,184,747 字节，versionCode 104）。
+  - tag `v0.44.0` 指向 `6c23705`。
+
+---
+
 ## 2026-12-09 · 0.43.0：发版验证包——只改编号（versionCode 103）
 
 - **性质**：**只改编号，无代码改动**。`proj/` 下只有 `build.gradle` 的 `versionCode`/`versionName`
