@@ -34,6 +34,12 @@
 - **验证**：`node tools/verify.mjs --build` 全量 **31/31 通过**；两份归档 APK 各 **18/18** 断言通过。
 - **产出**：`apk产出/VCI工作台-v0.42.0-排队与更新提醒-{release,debug}.apk`；
   报告 `apk产出/探索汇报/VCI改造进展报告-0.42.0.html`。
+- **已提交并发布**：
+  - 提交 `5f2d0d1`（22 个文件：14 个 proj + 4 个测试 + 4 份文档与 README），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.42.0 · 排队发送与新版提醒](https://github.com/LiuBaiPang/VCI/releases/tag/v0.42.0)
+  - 附件：`VCI-Workbench-v0.42.0-release.apk`（33,179,607 字节，versionCode 102）；
+    资产名沿用英文，避开 GitHub 洗掉中文文件名的问题。
+  - tag `v0.42.0` 指向 `5f2d0d1`。
 
 ---
 
