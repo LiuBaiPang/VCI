@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-09 · 0.45.1：修——更新包下到当前项目根目录了（versionCode 106）
+
+- **来源**：实测反馈——点「下载更新」后安装包被下到**当前打开的项目根目录**，
+  而不是约定的 `VCodingProjects/VCI更新/`，在文件树的工作区根上根本找不到。
+- **版本**：`versionName 0.45.0 → 0.45.1`、`versionCode 105 → 106`（A.B.C 规则 **C 段 +1**，只修不加功能）。
+- **根因**：`updateDir()` 写的是 `State.workspace`，而它**跟着所选项目变**
+  （`switchProject` 会改它，也可能是用户在外面注册的项目根）。
+  实现时把它当成了「工作区根目录」，其实是「当前项目根目录」——**两者不是一回事**。
+- **改法**：改用 `State.rootWorkspace`（启动时 `Bridge.getWorkspaceRoot()` 定死，不随切项目变化）；
+  根还没初始化时才兜底用 `State.workspace`。
+- **测试**：`update-download.test.mjs` 新增 `updateDir` 回归，**五种情况**都必须落在工作区根——
+  开着子项目 / 外部项目根 / 没选项目 / 根未初始化 / 全空。
+- **真机复现原 bug 场景验证**（MuMu · 开着子项目点下载）：
+  `dest = /storage/emulated/0/VCodingProjects/VCI更新/VCI-Workbench-v0.45.0-release.apk`，
+  **SHA-256 与本地归档完全一致**（`67def8a1…3cb9`）；
+  全工作区 **无散落 APK、无 `.part` 残留**。
+- **验证**：`node tools/verify.mjs --build` 全量 **31/31 通过**；单测 82 → **83 个用例**；
+  两份归档 APK 各 **18/18** 断言通过。
+- **⚠️ 升级提示**：用户手上跑的还是有 bug 的下载代码，**这一包仍会下到当前项目根目录**，
+  装完 0.45.1 之后才恢复正常。已写进 Release 正文。
+- **已提交并发布**：
+  - 提交 `3f13ac8`（14 个文件：app.js + build.gradle + 1 个测试 + 10 个混淆资产 + 文档），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.45.1 · 下载路径修复](https://github.com/LiuBaiPang/VCI/releases/tag/v0.45.1)
+  - 附件：`VCI-Workbench-v0.45.1-release.apk`（33,186,127 字节，versionCode 106）。
+  - tag `v0.45.1` 指向 `3f13ac8`。
+
+---
+
 ## 2026-12-09 · 0.45.0：引导开关 + 排队消息三个处理按钮（versionCode 105）
 
 - **来源**：装完 0.44.0 后的反馈——**「我没找到对话的引导/排队按钮」**。
