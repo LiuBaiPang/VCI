@@ -41,7 +41,7 @@ const Bridge = {
   focusDiagnose: () => JSON.parse(AndroidBridge.focusDiagnose()),
 
   // 异步接口：Promise 化
-  _pending: { http: {}, shell: {}, install: {}, dir: {}, pluginFile: {}, attach: {}, usb: {}, stlink: {}, photo: {} },
+  _pending: { http: {}, shell: {}, install: {}, dir: {}, pluginFile: {}, attach: {}, usb: {}, stlink: {}, photo: {}, dl: {} },
   _lastFlashReqId: "",
 
   httpPost(url, headers, body, timeoutSec = 300) {
@@ -60,6 +60,36 @@ const Bridge = {
       this._pending.http[id] = resolve;
       AndroidBridge.httpGet(id, url, JSON.stringify(headers), timeoutSec);
     });
+  },
+
+  /**
+   * 流式下载到文件（v0.44 应用内更新用）。
+   * 不能用 httpGet——它把整个 body 读成字符串，33MB 的 APK 会被 UTF-8 解码搅烂。
+   * 进度经 window.__dlProgress 上报，完成经 window.__dlDone 落到这里的 promise。
+   */
+  httpDownload(url, destPath, expectBytes = 0) {
+    return new Promise((resolve) => {
+      const id = "d" + Date.now() + Math.random().toString(36).slice(2);
+      this._pending.dl[id] = resolve;
+      this._curDl = id;
+      try {
+        AndroidBridge.httpDownload(id, url, destPath, Number(expectBytes) || 0);
+      } catch (e) {
+        delete this._pending.dl[id];
+        resolve({ ok: false, msg: String(e && e.message || e) });
+      }
+    });
+  },
+
+  /** 取消在途下载（半截文件由 Kotlin 侧删掉） */
+  cancelDownload() {
+    try { if (this._curDl) AndroidBridge.downloadCancel(this._curDl); } catch (e) {}
+  },
+
+  /** 安装已下载的 APK。同步返回 {ok|needPermission,error} */
+  installApk(path) {
+    try { return JSON.parse(AndroidBridge.installApk(path)); }
+    catch (e) { return { ok: false, error: String(e && e.message || e) }; }
   },
 
   /**
@@ -156,6 +186,12 @@ window.__httpDone = (id, data) => {
   const r = Bridge._pending.http[id];
   if (Bridge._curHttp === id) Bridge._curHttp = null;
   if (r) { delete Bridge._pending.http[id]; r(data); }
+};
+window.__dlProgress = (id, data) => { onUpdateDownloadProgress(id, data); };
+window.__dlDone = (id, data) => {
+  const r = Bridge._pending.dl[id];
+  if (Bridge._curDl === id) Bridge._curDl = null;
+  if (r) { delete Bridge._pending.dl[id]; r(data); }
 };
 window.__shellDone = (id, data) => {
   const r = Bridge._pending.shell[id];
@@ -467,35 +503,203 @@ async function fetchLatestRelease() {
   return null;
 }
 
-/** 顶部更新横幅（自绘，复用 envBanner 那套位置；不与环境提示条抢同一个节点） */
+/**
+ * 更新包下载状态机。
+ *
+ * 原来那个按钮叫「查看 / 下载」，动作是跳**内置浏览器面板**——面板没起来时，
+ * 用户看到的就是"点了没反应"。改成直接把 APK 下到工作区根目录的 `VCI更新/`，
+ * 下完给「立即安装」；浏览器降级入口保留在失败态里，不当主路径。
+ */
+const UPDATE_DIR_NAME = "VCI更新";
+const UpdateDl = {
+  rel: null, latest: "", cur: "", state: "ready",
+  dest: "", name: "", done: 0, total: 0, err: "", cancelled: false,
+  _text: null, _fill: null,
+};
+
+/** 下载地址候选：直连优先，再逐个走与终端环境同一套国内镜像 */
+function updateDlCandidates(url) {
+  const u = String(url || "");
+  if (!u) return [];
+  return [u].concat(UPDATE_CHECK.mirrors.map(m => m + u));
+}
+
+/**
+ * 从 release 里挑 APK 资产；没有 assets 就按 GitHub 固定的资产命名规则拼一个兜底地址。
+ * 返回 null 只有一种情况：连 tag 都没有（那就无从下载）。
+ */
+function pickUpdateAsset(rel) {
+  const ver = String((rel && rel.tag_name) || "").trim().replace(/^v/i, "");
+  // 必须是能解析的版本号：`VCI-GLASS-2` 这类分支标签去掉开头的 V 会剩 `CI-GLASS-2`，
+  // 拿它拼 URL 只会 404，还让人以为"下载失败是网络问题"
+  if (!parseVersionTag(ver)) return null;
+  const list = (rel && Array.isArray(rel.assets)) ? rel.assets : [];
+  const apk = list.find(a => a && /\.apk$/i.test(String(a.name || a.browser_download_url || "")));
+  // 体积即使在「没有 URL」的分支里也要取到——Kotlin 侧拿它做字节数校验
+  const name = apk && apk.name ? String(apk.name) : `VCI-Workbench-v${ver}-release.apk`;
+  const size = apk && Number(apk.size) > 0 ? Number(apk.size) : 0;
+  const url = apk && apk.browser_download_url
+    ? String(apk.browser_download_url)
+    : `https://github.com/LiuBaiPang/VCI/releases/download/v${ver}/${name}`;
+  return { url, name, size };
+}
+
+function fmtBytes(n) {
+  const b = Number(n) || 0;
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";
+  if (b >= 1024) return Math.round(b / 1024) + " KB";
+  return b + " B";
+}
+
+/** Kotlin 侧的进度回调落到这里（那边已节流到 200ms 一次） */
+function onUpdateDownloadProgress(id, data) {
+  const d = UpdateDl;
+  if (d.state !== "downloading" || d.reqId !== id) return;
+  const done = Number(data && data.done);
+  if (done > 0) d.done = done;
+  const total = Number(data && data.total);
+  if (total > 0) d.total = total;
+  // 就地改文本与进度条宽度，别每次重画整条横幅——重画会把「取消」按钮换掉，正点的时候会点空
+  if (d._text) d._text.textContent = downloadLabel();
+  if (d._fill) d._fill.style.width = d.total > 0
+    ? Math.min(100, (d.done * 100) / d.total).toFixed(1) + "%" : "6%";
+}
+
+function downloadLabel() {
+  const d = UpdateDl;
+  return `⬇️ 正在下载 v${d.latest}… ${fmtBytes(d.done)}` +
+    (d.total > 0 ? " / " + fmtBytes(d.total) : "");
+}
+
+function updateDir() { return (State.workspace || "") + "/" + UPDATE_DIR_NAME; }
+
 function showUpdateBanner(rel, latest, cur) {
+  Object.assign(UpdateDl, {
+    rel, latest, cur, state: "ready",
+    dest: "", name: "", done: 0, total: 0, err: "", cancelled: false,
+    _text: null, _fill: null,
+  });
+  paintUpdateBanner();
+}
+
+function paintUpdateBanner() {
   const b = $("updateBanner");
   if (!b) return;
+  const d = UpdateDl;
   b.innerHTML = "";
-  const span = document.createElement("span");
-  span.className = "uText";
-  span.textContent = `⬆️ 发现新版本 v${latest}（当前 v${cur}）` + (rel.name ? " · " + rel.name : "");
-  const go = document.createElement("button");
-  go.textContent = "查看 / 下载";
-  go.onclick = () => {
-    try {
-      AndroidBridge.webOpen(rel.html_url || "https://github.com/LiuBaiPang/VCI/releases/latest");
-    } catch (e) { warnCtx("update.open", e); }
-  };
-  const no = document.createElement("button");
-  no.textContent = "忽略此版本";
-  no.onclick = () => {
-    try { localStorage.setItem("vci.update.dismissed", latest); } catch (e) {}
-    b.classList.add("hidden");
-    toast("已忽略 v" + latest);
-  };
-  const x = document.createElement("button");
-  x.className = "uX";
-  x.textContent = "✕";
-  x.title = "仅本次隐藏";
-  x.onclick = () => b.classList.add("hidden");
-  b.appendChild(span); b.appendChild(go); b.appendChild(no); b.appendChild(x);
+  // 必须显式摘掉 hidden：HTML 里这个节点默认就是 hidden，
+  // 漏了这句按钮照样在 DOM 里（querySelectorAll 查得到），但用户什么都看不见——
+  // 症状和「点了没反应」一模一样。真机回归时 bannerShown 就是靠它抓出来的。
   b.classList.remove("hidden");
+  d._text = null; d._fill = null;
+  const text = (t) => {
+    const e = document.createElement("span");
+    e.className = "uText";
+    e.textContent = t;
+    b.appendChild(e);
+    return e;
+  };
+  const btn = (label, fn, cls) => {
+    const e = document.createElement("button");
+    if (cls) e.className = cls;
+    e.textContent = label;
+    e.onclick = fn;
+    b.appendChild(e);
+    return e;
+  };
+  const closeBtn = () => btn("✕", () => b.classList.add("hidden"), "uX");
+
+  if (d.state === "downloading") {
+    d._text = text(downloadLabel());
+    const bar = document.createElement("span");
+    bar.className = "uBar";
+    d._fill = document.createElement("i");
+    d._fill.style.width = d.total > 0
+      ? Math.min(100, (d.done * 100) / d.total).toFixed(1) + "%" : "6%";
+    bar.appendChild(d._fill);
+    b.appendChild(bar);
+    btn("取消", () => {
+      d.cancelled = true;
+      try { Bridge.cancelDownload(); } catch (e) { warnCtx("update.cancel", e); }
+    });
+    return;
+  }
+  if (d.state === "done") {
+    text(`✅ 已下载到 ${UPDATE_DIR_NAME}/${d.name}`);
+    btn("立即安装", () => installUpdate());
+    closeBtn();
+    return;
+  }
+  if (d.state === "error") {
+    text(`❌ 下载失败：${d.err || "未知错误"}`);
+    btn("重试", () => startUpdateDownload());
+    btn("改用浏览器", () => openReleasePage());
+    closeBtn();
+    return;
+  }
+  text(`⬆️ 发现新版本 v${d.latest}（当前 v${d.cur}）` + (d.rel && d.rel.name ? " · " + d.rel.name : ""));
+  btn("下载更新", () => startUpdateDownload());
+  btn("忽略此版本", () => {
+    try { localStorage.setItem("vci.update.dismissed", d.latest); } catch (e) {}
+    b.classList.add("hidden");
+    toast("已忽略 v" + d.latest);
+  });
+  closeBtn();
+}
+
+/** 降级入口：还是走原来的内置浏览器面板 */
+function openReleasePage() {
+  try {
+    AndroidBridge.webOpen((UpdateDl.rel && UpdateDl.rel.html_url) ||
+      "https://github.com/LiuBaiPang/VCI/releases/latest");
+  } catch (e) { warnCtx("update.open", e); }
+}
+
+async function startUpdateDownload() {
+  const d = UpdateDl;
+  const asset = pickUpdateAsset(d.rel);
+  if (!asset) {
+    d.state = "error"; d.err = "Release 里没找到 APK 资产"; paintUpdateBanner(); return;
+  }
+  try { Bridge.fsMkdir(updateDir()); } catch (e) { warnCtx("update.mkdir", e); }
+  const dest = updateDir() + "/" + asset.name;
+  Object.assign(d, {
+    state: "downloading", done: 0, total: asset.size,
+    dest, name: asset.name, err: "", cancelled: false, reqId: "",
+  });
+  paintUpdateBanner();
+
+  for (const u of updateDlCandidates(asset.url)) {
+    const p = Bridge.httpDownload(u, dest, asset.size);
+    // reqId 在 httpDownload 内部生成，这里拿不到 → 用 _curDl 对齐进度回调
+    d.reqId = Bridge._curDl || "";
+    const r = await p;
+    if (d.cancelled) {
+      d.state = "ready"; d.cancelled = false; paintUpdateBanner();
+      toast("已取消下载");
+      return;
+    }
+    if (r && r.ok) {
+      d.state = "done";
+      d.dest = String(r.path || dest);
+      paintUpdateBanner();
+      toast(`✅ 更新包已下载到 ${UPDATE_DIR_NAME}/${asset.name}`);
+      return;
+    }
+    d.err = String((r && (r.msg || r.error)) || "下载失败");
+  }
+  d.state = "error";
+  paintUpdateBanner();
+  warnCtx("update.download:" + asset.name, d.err);
+}
+
+function installUpdate() {
+  const d = UpdateDl;
+  if (!d.dest) { toast("还没有下载完成的更新包"); return; }
+  const r = Bridge.installApk(d.dest);
+  if (r && r.ok) { toast("已唤起系统安装界面"); return; }
+  if (r && r.needPermission) { toast(r.msg || "请先允许安装未知应用"); return; }
+  toast("❌ " + String((r && (r.error || r.msg)) || "安装失败"));
 }
 
 async function checkForUpdate(opts) {

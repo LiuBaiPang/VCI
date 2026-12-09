@@ -94,6 +94,16 @@ input, textarea, select {
 }
 #updateBanner button:active { background: var(--c-elev); }
 #updateBanner .uX { margin-left: auto; background: transparent; border: none; color: var(--c-text-muted2); padding: 0 4px; }
+/* 下载进度条（v0.44）：进度靠改 <i> 的宽度就地更新，不重画整条横幅 */
+#updateBanner .uBar {
+  flex: 1 1 140px; min-width: 90px; height: 4px;
+  background: var(--c-surface); border-radius: 2px; overflow: hidden;
+}
+#updateBanner .uBar i {
+  display: block; height: 100%; width: 6%;
+  background: var(--c-accent); border-radius: 2px;
+  transition: width .2s linear;
+}
 
 /* 插件条：已装载插件胶囊列表 */
 #pluginBar {

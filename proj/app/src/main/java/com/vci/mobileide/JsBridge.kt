@@ -18,6 +18,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +34,8 @@ class JsBridge(private val context: Context, private val webView: WebView) {
     private val httpClient = OkHttpClient()
     /** 在途 HTTP 请求（reqId → Call），供 httpCancel 立即取消 */
     private val httpCalls = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Call>()
+    /** 在途更新包下载（reqId → Call），供 downloadCancel 立即取消 */
+    private val dlCalls = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Call>()
 
     private val workspaceRoot: File
         get() = File(Environment.getExternalStorageDirectory(), "VCodingProjects")
@@ -1127,6 +1131,131 @@ class JsBridge(private val context: Context, private val webView: WebView) {
             JSONObject().put("ok", true).put("killed", TerminalEnv.killProcess(jobId)).toString()
         } catch (e: Exception) {
             err(e.message ?: "shellCancel 失败")
+        }
+    }
+
+    // ---------- 更新包下载 / 安装（v0.44） ----------
+
+    /**
+     * 流式下载到文件。
+     *
+     * 为什么不用现成的 `httpGet`：那个把整个 body 读成**字符串**，
+     * 33MB 的 APK 会被 UTF-8 解码搅烂，而且一次性全进内存。
+     * 这里边下边写；先写 `.part`，**校验通过才改名**——
+     * 否则半截包会留在目录里，用户点开就是一个装不上的坏文件。
+     *
+     * 进度节流到 200ms 一次：文件是 64KB 一块读的，不节流会把 WebView 刷爆。
+     */
+    @JavascriptInterface
+    fun httpDownload(reqId: String, url: String, destPath: String, expectBytes: Long) {
+        executor.execute {
+            val dest = File(destPath)
+            val part = File(destPath + ".part")
+            val result = JSONObject()
+            try {
+                dest.parentFile?.mkdirs()
+                if (part.exists()) part.delete()
+                val client = httpClient.newBuilder()
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(300, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .build()
+                val call = client.newCall(
+                    Request.Builder().url(url).header("User-Agent", "vci-mobileide").build())
+                dlCalls[reqId] = call
+                try {
+                    call.execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            result.put("ok", false).put("msg", "HTTP ${resp.code}")
+                        } else {
+                            // 这个 OkHttp 版本的 resp.body 是 ResponseBody?，不给 ?: 会编译不过
+                            val body = resp.body ?: throw IOException("空响应体")
+                            val total = body.contentLength()
+                            var read = 0L
+                            var lastAt = 0L
+                            body.byteStream().use { input ->
+                                FileOutputStream(part).use { out ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        out.write(buf, 0, n)
+                                        read += n
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastAt >= 200) {
+                                            lastAt = now
+                                            callbackJs("window.__dlProgress", reqId,
+                                                JSONObject().put("done", read).put("total", total))
+                                        }
+                                    }
+                                }
+                            }
+                            if (expectBytes > 0 && read != expectBytes) {
+                                part.delete()
+                                result.put("ok", false)
+                                    .put("msg", "大小不符：下了 $read 字节，应为 $expectBytes（已丢弃）")
+                            } else {
+                                if (dest.exists()) dest.delete()
+                                if (!part.renameTo(dest)) throw IOException("改名失败：$destPath")
+                                result.put("ok", true).put("path", dest.absolutePath).put("bytes", read)
+                            }
+                        }
+                    }
+                } finally {
+                    dlCalls.remove(reqId)
+                }
+            } catch (e: Exception) {
+                try { if (part.exists()) part.delete() } catch (_: Exception) {}
+                result.put("ok", false).put("msg", e.message ?: "下载失败")
+            }
+            callbackJs("window.__dlDone", reqId, result)
+        }
+    }
+
+    /** 立即取消在途下载（「取消下载」按钮用） */
+    @JavascriptInterface
+    fun downloadCancel(reqId: String): String {
+        return try {
+            val c = dlCalls.remove(reqId)
+            c?.cancel()
+            JSONObject().put("ok", true).put("found", c != null).toString()
+        } catch (e: Exception) {
+            err(e.message ?: "downloadCancel 失败")
+        }
+    }
+
+    /**
+     * 安装已下载的 APK（走 FileProvider 授权 URI，`file://` 在 API 24+ 会被拦）。
+     *
+     * 两个前置：
+     *  ① 目标必须在工作区内（`resolveSafe`）——不给任意路径开口子；
+     *  ② 要有 `REQUEST_INSTALL_PACKAGES`，且用户在系统里给本 App 开过一次
+     *     「安装未知应用」。没开就直接把那个开关页拉起来，开完回来再点一次。
+     */
+    @JavascriptInterface
+    fun installApk(path: String): String {
+        return try {
+            val f = resolveSafe(path)
+            if (!f.exists() || !f.isFile) return err("文件不存在：$path")
+            if (f.length() < 1024 * 1024) return err("文件太小，不像 APK（${f.length()} 字节）：$path")
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                val go = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + context.packageName))
+                go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(go)
+                return JSONObject().put("ok", false).put("needPermission", true)
+                    .put("msg", "请先打开「允许安装未知应用」，然后回来再点一次安装").toString()
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, context.packageName + ".fileprovider", f)
+            val go = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(go)
+            ok()
+        } catch (e: Exception) {
+            err(e.message ?: "安装失败")
         }
     }
 

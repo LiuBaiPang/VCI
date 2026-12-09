@@ -20,8 +20,8 @@ android {
         // 必须为 28：Android 10+ 禁止 targetSdk≥29 的 App 执行应用数据目录下的文件（SELinux execmod 限制），
         // 内置 Linux 环境需要从私有目录 exec bash。Termux 官方同样因此保持 targetSdk 28。
         targetSdk 28
-        versionCode 103
-        versionName "0.43.0"
+        versionCode 104
+        versionName "0.44.0"
     }
 
     signingConfigs {
