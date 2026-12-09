@@ -573,7 +573,18 @@ function downloadLabel() {
     (d.total > 0 ? " / " + fmtBytes(d.total) : "");
 }
 
-function updateDir() { return (State.workspace || "") + "/" + UPDATE_DIR_NAME; }
+/**
+ * 更新包**固定落在工作区根**，不是当前打开的项目。
+ *
+ * 0.45.1 实测反馈：原来写的是 `State.workspace`，而它会跟着所选项目变——
+ * 可能是 `VCodingProjects` 下的子目录，甚至是用户在外面注册的项目根，
+ * 于是安装包被下到了「当前项目根目录」，在文件树的工作区根上根本找不到。
+ * 固定根是 `State.rootWorkspace`（启动时 `Bridge.getWorkspaceRoot()` 定死，不随切项目变化）。
+ */
+function updateDir() {
+  const root = State.rootWorkspace || State.workspace || "";
+  return root + "/" + UPDATE_DIR_NAME;
+}
 
 function showUpdateBanner(rel, latest, cur) {
   Object.assign(UpdateDl, {

@@ -28,6 +28,8 @@ const UPDATE_DIR_NAME = (src.match(/const UPDATE_DIR_NAME\s*=\s*"([^"]+)"/) || [
 assert.ok(UPDATE_DIR_NAME, "源码里没找到 UPDATE_DIR_NAME");
 const downloadLabel = eval(`(${extractFunction(src, "downloadLabel")})`);
 const paintUpdateBanner = eval(`(${extractFunction(src, "paintUpdateBanner")})`);
+// 0.45.1：更新包必须落在固定的工作区根，不能跟着当前打开的项目跑
+const updateDir = eval(`(${extractFunction(src, "updateDir")})`);
 
 const REL = {
   tag_name: "v0.44.0",
@@ -158,5 +160,34 @@ test("paintUpdateBanner：画完必须摘掉 hidden，否则按钮在但用户�
     globalThis.$ = realG.$;
     globalThis.document = realG.document;
     globalThis.UpdateDl = realG.UpdateDl;
+  }
+});
+
+/**
+ * 回归（0.45.1 实测反馈）：更新包必须落在**固定的工作区根**。
+ *
+ * 原来写的是 `State.workspace`，而它跟着当前打开的项目变——
+ * 用户开着某个子项目点下载，包就被下到了那个项目根目录，
+ * 在文件树的工作区根上根本找不到。
+ */
+test("updateDir：固定落在工作区根，不跟着当前打开的项目跑", () => {
+  const real = globalThis.State;
+  try {
+    globalThis.State = { rootWorkspace: "/sdcard/VCodingProjects", workspace: "/sdcard/VCodingProjects/我的项目" };
+    assert.equal(updateDir(), "/sdcard/VCodingProjects/VCI更新", "★ 开着子项目也必须落在工作区根");
+
+    globalThis.State.workspace = "/sdcard/OtherProjects/foo"; // 用户在外面注册的项目根
+    assert.equal(updateDir(), "/sdcard/VCodingProjects/VCI更新", "外部项目根也不能改它");
+
+    globalThis.State.workspace = "/sdcard/VCodingProjects";    // 没选项目（就是根）
+    assert.equal(updateDir(), "/sdcard/VCodingProjects/VCI更新");
+
+    globalThis.State = { rootWorkspace: "", workspace: "/sdcard/VCodingProjects" };
+    assert.equal(updateDir(), "/sdcard/VCodingProjects/VCI更新", "根还没初始化时兜底用 workspace");
+
+    globalThis.State = { rootWorkspace: "", workspace: "" };
+    assert.equal(updateDir(), "/VCI更新", "全空也至少不炸、不拼出 undefined");
+  } finally {
+    globalThis.State = real;
   }
 });
