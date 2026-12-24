@@ -176,18 +176,49 @@
   backdrop-filter: blur(var(--lg-soft, 16px)) saturate(1.25);
   -webkit-backdrop-filter: blur(var(--lg-soft, 16px)) saturate(1.25);
 }
-/* 性能红线：按钮不做离屏模糊（glass.js 的弹簧按压与触点高光仍然生效） */
+/* 性能红线：按钮不做离屏模糊（glass.js 的弹簧按压与触点高光仍然生效）；
+   同选择器闭合包含块（position:relative + overflow:hidden + isolation:isolate）防止光斑伪元素越界 */
 :root[data-skin="liquid"] button[data-glass] {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-/* Ultra 档：透镜画布已画出整块玻璃材质，背景模糊与填充必须让位（否则 shader 被盖住）。
-   :has(> .lg-optics) 保证只对真正挂了透镜的面生效；当前唯一透镜面是 #topbar，
-   将来给别的面加 data-lens 时把它的 ID 补进这条选择器。 */
+:root[data-skin="liquid"] button[data-glass]::after {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), inset 0 1px 0 rgba(255,255,255,.26), inset 0 -1px 0 rgba(0,0,0,.20);
+}
+/* 可滚动玻璃容器：自身需要 overflow-y:auto，不能用 position:absolute;inset:0 的伪元素画边框
+   （滚动时伪元素会随首屏高度滚走造成半截断层），改在容器自身合成光泽与镜面边，保证全部活跃伪元素宿主严格 overflow:hidden */
+:root[data-skin="liquid"] #pluginInstallBox,
+:root[data-skin="liquid"] #appModalBox,
+:root[data-skin="liquid"] #appSelectMenu,
+:root[data-skin="liquid"] #accountBox {
+  background-image: linear-gradient(127deg, #ffffff1f, transparent 46%, #ffffff0c), linear-gradient(0deg, var(--lg-pane), var(--lg-pane));
+  box-shadow:
+    inset 0 0 0 1px var(--lg-hair),
+    inset 0 1px 1.5px var(--lg-rim-hi, rgba(255,255,255,.24)),
+    inset 0 -1px 2px var(--lg-rim-lo, rgba(255,255,255,.07)),
+    0 12px 30px -12px #10245355, 0 2px 6px #00000030;
+}
+:root[data-skin="liquid"] #pluginInstallBox::before,
+:root[data-skin="liquid"] #pluginInstallBox::after,
+:root[data-skin="liquid"] #appModalBox::before,
+:root[data-skin="liquid"] #appModalBox::after,
+:root[data-skin="liquid"] #appSelectMenu::before,
+:root[data-skin="liquid"] #appSelectMenu::after,
+:root[data-skin="liquid"] #accountBox::before,
+:root[data-skin="liquid"] #accountBox::after {
+  content: none;
+}
+/* Ultra 档：透镜画布已画出整块玻璃材质，背景模糊与填充必须让位（否则 shader 被盖住）；
+   顶栏悬在纯极光上（无代码底字），--lg-fill 收为清透薄雾（clear glass），不遮蔽 WebGL2 折射光谱。
+   :has(> .lg-optics) 保证只对真正挂了透镜的面生效；当前唯一透镜面是 #topbar。 */
 :root[data-skin="liquid"] body[data-glass="ultra"] #topbar:has(> .lg-optics) {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  --lg-fill: rgba(255,255,255,.04);
 }
 /* Lite 档（无 backdrop-filter 内核 / 减少透明度偏好）：实底保可读（列表同桥接） */
 :root[data-skin="liquid"] body[data-glass="lite"] #topbar,
@@ -269,13 +300,19 @@
   /* 材质（填充/投影/边缘环）走桥接层；顶栏是唯一挂 data-lens 的 Ultra 面 */
 }
 
-/* 环境提示条：同为悬浮条，琥珀色染色玻璃（材质走桥接层，这里只叠色） */
+/* 环境提示条 & 更新提示条：同为悬浮胶囊条，染色玻璃（材质走桥接层，这里叠色与圆角外边距） */
 :root[data-skin="liquid"] #envBanner {
   margin: 6px 10px 0;
   border-radius: 14px;
   border: 1px solid rgba(251,191,36,.30);
   color: var(--c-warn);
   --lg-fill: rgba(251,191,36,.14);
+}
+:root[data-skin="liquid"] #updateBanner {
+  margin: 6px 10px 0;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--c-accent-rgb, 110,208,255),.28);
+  --lg-fill: rgba(var(--c-accent-rgb, 110,208,255),.12);
 }
 
 /* 滑轨预览条：胶囊化 */
@@ -357,16 +394,32 @@
   box-shadow: var(--ring), inset 0 1px 0 rgba(255,255,255,.22);
 }
 
-/* 主操作 = 染色玻璃（HIG Color：颜色只给真正需要强调的动作） */
+/* 主操作 = 染色玻璃（HIG Color：颜色只给真正需要强调的动作；
+   同步染色 [data-glass]::after 镜面内环，防止白边盖掉主色通透感） */
 :root[data-skin="liquid"] #btnSend,
 :root[data-skin="liquid"] #tpApply,
 :root[data-skin="liquid"] #btnSaveSettings,
 :root[data-skin="liquid"] #cwOk {
-  background: linear-gradient(180deg, rgba(var(--c-accent-rgb),.42), rgba(var(--c-accent-rgb),.20));
+  background: linear-gradient(180deg, rgba(var(--c-accent-rgb),.44), rgba(var(--c-accent-rgb),.22));
   border: 1px solid rgba(var(--c-accent-rgb),.55);
   color: var(--c-text);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 4px 18px rgba(var(--c-accent-rgb),.26);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.30), 0 4px 18px rgba(var(--c-accent-rgb),.24);
+}
+:root[data-skin="liquid"] #btnSend[data-glass]::after,
+:root[data-skin="liquid"] #btnSaveSettings[data-glass]::after,
+:root[data-skin="liquid"] #cwOk[data-glass]::after,
+:root[data-skin="liquid"] #modMenu #btnPmInstall[data-glass]::after {
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--c-accent-rgb),.52),
+    inset 0 1px 0 rgba(255,255,255,.32),
+    inset 0 -1px 0 rgba(0,0,0,.20);
+}
+:root[data-skin="liquid"] #btnSend.asStop[data-glass]::after {
+  box-shadow:
+    inset 0 0 0 1px rgba(251,113,133,.60),
+    inset 0 1px 0 rgba(255,255,255,.30),
+    inset 0 -1px 0 rgba(0,0,0,.22);
 }
 :root[data-skin="liquid"] #btnSend:active:not(:disabled),
 :root[data-skin="liquid"] #tpApply:active,
@@ -660,7 +713,8 @@
 /* ===== 十一、窄屏：浮动量收敛，但仍是悬浮条 ===== */
 @media (max-width: 720px) {
   :root[data-skin="liquid"] #topbar { margin: 6px 6px 0; border-radius: 16px; }
-  :root[data-skin="liquid"] #envBanner { margin: 5px 6px 0; }
+  :root[data-skin="liquid"] #envBanner,
+  :root[data-skin="liquid"] #updateBanner { margin: 5px 6px 0; }
   :root[data-skin="liquid"] .mod { margin: 0 2px; }
   :root[data-skin="liquid"] #rail { padding: 5px 0; }
 }

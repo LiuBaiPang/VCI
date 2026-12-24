@@ -6,18 +6,19 @@
 
 ---
 
-## 2026-12-25 · 0.46.0：液态玻璃按 lbx-liquid-glass 标准重做（versionCode 107）
+## 2026-12-25 · 0.46.0：液态玻璃按 lbx-liquid-glass 标准重做与实机调优（versionCode 107）
 
-- **决定：界面液态玻璃效果整体接入 `lbx-liquid-glass` skill 标准**（B 段 +1，属"完善"）。
-- 内容：顶栏升级 **Ultra 档 WebGL2 真折射**（极光改为 canvas 采样源）；面板/弹窗统一标准
-  材质（毛玻璃 + 镜面边缘环 + 文字保底填充）；按钮弹簧按压 + 触点随动高光；开关弹簧化；
-  渲染档位 Ultra→Standard→Lite 自动降级并在 🎨 面板显示。
-- 版本：`versionName 0.45.1 → 0.46.0`、`versionCode 106 → 107`。
-- 验证：IAB 浏览器实测通过（首载/拆装往返/弹簧高光/档位上报），release 混淆 12/12、
-  构建 BUILD SUCCESSFUL（`versionCode 107 / 0.46.0`）；
-  详见《功能记录》0.46.0 条目（含三个已修复的接入坑与未验证项）。
+- **决定：界面液态玻璃效果整体接入 `lbx-liquid-glass` skill 标准并完成 Android 15 实机光效调优**（B 段 +1，属"完善"）。
+- 内容：
+  - 顶栏升级 **Ultra 档 WebGL2 真折射**（极光改为 canvas 采样源，补顶部中段极光冠 + 清透薄雾层消除中段暗区）；
+  - 面板/弹窗统一标准材质（毛玻璃 + 深色去粉白化 1px 锐利镜面边 + 主操作染色内环 + `#updateBanner` 悬浮胶囊 + 可滚动框免伪元素断层）；
+  - 按钮弹簧按压 + **局部像素定半径（`72px`）随动光斑**（`--lg-px`/`--lg-py`，同选择器闭合包含块，支持动态后注入的 `👤 登录` 按钮 `refresh()` 补绑，触屏 `@media(hover:hover)` 抬手零残留）；
+  - 渲染档位 Ultra→Standard→Lite 自动降级并在 🎨 面板显示；修复 `setTheme` 切经典未调 `stopGlass()` 的残留及「项目文件」面板头窄宽叠字。
+- 版本：`versionName 0.45.1 → 0.46.0`、`versionCode 106 → 107`（同步补齐 `README.md` 版本号与门禁多布局兼容）。
+- 验证：MuMu Android 15（API 35 · Adreno 640 WebGL2）+ `android` CLI + CDP 全链路实测通过（Ultra 真折射 / 13 钮悬停光斑裁剪 / Standard & Lite 降级 / `prefers-reduced-motion` / 经典↔玻璃零残留往返）；
+  `node tools/verify.mjs --build` 全量 **35/35 通过**（混淆 12/12、单测 83 → **87 通过**、release/debug 双包归档各 **18/18** 断言通过）。
 - 备注：本条目此前误写过"9 个未推送版本一并补齐"——实际 0.32.1–0.45.1 当时已由另一克隆推到远端，
-  只是本机 `VCI-GLASS` 克隆停在 12-08 造成”未推送”错觉；拉取远端后按净差异提交。
+  只是本机 `VCI-GLASS` 克隆停在 12-08 造成“未推送”错觉；拉取远端后按净差异提交，本轮一并同步本机 `VCI` 与 `VCI-GLASS` 双克隆。
 
 ---
 

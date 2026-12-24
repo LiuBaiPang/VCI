@@ -118,7 +118,8 @@ const ok = (rule) => oks.push(rule);
   const bg = read(path.join(ROOT, "proj/app/build.gradle")) || "";
   const ver = (bg.match(/versionName\s+"([^"]+)"/) || [])[1];
   const code = Number((bg.match(/versionCode\s+(\d+)/) || [])[1]);
-  const rec = read(path.join(ROOT, "..", "..", "..", "VCI工作台-功能记录.md")) || "";
+  const rec = read(path.join(ROOT, "VCI工作台-功能记录.md"))
+    || read(path.join(ROOT, "..", "..", "..", "VCI工作台-功能记录.md")) || "";
   if (!ver || !code) bad("版本一致性", "build.gradle 里解析不到 versionName/versionCode");
   else {
     const m = rec.match(/当前版本：\*\*([^*]+)\*\*（A=\d+ · B=\d+ · C=\d+，versionCode (\d+)）/);

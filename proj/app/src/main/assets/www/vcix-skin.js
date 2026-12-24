@@ -154,7 +154,10 @@
       "--lg-ink": text,
       "--lg-sub": mix(text, c.base, 0.30),
       "--lg-face": "rgba(" + baseRgb + "," + (dark ? ".32" : ".34") + ")",
-      "--lg-hair": dark ? "rgba(255,255,255,.55)" : "rgba(255,255,255,.76)",
+      "--lg-hair": dark ? "rgba(255,255,255,.22)" : "rgba(255,255,255,.72)",
+      "--lg-rim-hi": dark ? "rgba(255,255,255,.24)" : "#ffffff80",
+      "--lg-rim-lo": dark ? "rgba(255,255,255,.07)" : "#ffffff52",
+      "--lg-rim-shade": dark ? "rgba(3,8,24,.52)" : "#0d236b55",
       "--lg-fallback": dark ? mix(c.base, "#000000", 0.10) : mix(c.base, "#ffffff", 0.55),
       "--lg-accent": c.accent,
       "--lg-track": dark ? "rgba(255,255,255,.16)" : "rgba(25,46,91,.17)",
@@ -265,6 +268,10 @@
     if (topbar) {
       topbar.setAttribute("data-lens", "12");       // 折射边宽（skill 表中按钮为 12）
       topbar.setAttribute("data-strength", "0.65"); // 位移强度：演示值 1.7 太夸张，产品收敛
+    }
+    // 运行时后注入的按钮（如 ai-account.js 的 #btnAccount）补标后同步绑定弹簧与局部像素光斑
+    if (lgUI && typeof lgUI.refresh === "function") {
+      try { lgUI.refresh(); } catch (e) {}
     }
   }
 
@@ -457,13 +464,14 @@
     return true;
   }
 
-  /** 点经典主题行时退出玻璃（两套并存，但一次只启用一套） */
+  /** 点经典主题行时退出玻璃（两套并存，但一次只启用一套；必须调 stopGlass 拆掉透镜/极光画布与 data-glass） */
   function patchSetTheme() {
     if (typeof setTheme !== "function" || setTheme.__vcixPatched) return false;
     const orig = setTheme;
     const wrapped = function (name) {
       if (isGlass()) {
         try { localStorage.setItem(SKIN_KEY, "off"); } catch (e) {}
+        stopGlass();
         document.documentElement.removeAttribute("data-skin");
         clearGlassVars();
       }

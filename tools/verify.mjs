@@ -90,9 +90,17 @@ step("文档版本与 build.gradle 一致（0.32.0 发布时这里漏过）");
   if (!ver) fail("读取 versionName", "build.gradle 里没解析到");
   else {
     pass("build.gradle", `${ver} (versionCode ${code})`);
+    const firstExisting = (cands) => cands.find(p => fs.existsSync(p)) || cands[0];
     const docs = [
-      ["README.md", path.join(ROOT, "..", "..", "..", "VCI", "README.md")],
-      ["功能记录", path.join(ROOT, "..", "..", "..", "VCI工作台-功能记录.md")],
+      ["README.md", firstExisting([
+        path.join(ROOT, "README.md"),
+        path.join(ROOT, "..", "..", "..", "VCI", "README.md"),
+        path.join(ROOT, "..", "..", "..", "VCI-GLASS", "README.md"),
+      ])],
+      ["功能记录", firstExisting([
+        path.join(ROOT, "VCI工作台-功能记录.md"),
+        path.join(ROOT, "..", "..", "..", "VCI工作台-功能记录.md"),
+      ])],
     ];
     // README 在公开仓库里；找不到就跳过（不同检出布局）
     for (const [name, p] of docs) {
@@ -122,7 +130,9 @@ if (DO_BUILD) {
   step("前端混淆 + 双变体构建（离线 Gradle）");
   const env = { ...process.env, JAVA_HOME: path.join(ROOT, "jdk-17"), ANDROID_SDK_ROOT: path.join(ROOT, ".build-env", "sdk") };
   env.ANDROID_HOME = env.ANDROID_SDK_ROOT;
-  delete env.GRADLE_USER_HOME; // 用默认 ~/.gradle：工程自带 gradle-home 缺 AGP，离线会失败
+  const localGradleHome = path.join(ROOT, "gradle-home");
+  if (fs.existsSync(localGradleHome)) env.GRADLE_USER_HOME = localGradleHome;
+  else delete env.GRADLE_USER_HOME;
 
   const gradleBin = path.join(ROOT, ".build-env/gradle/gradle-8.7/bin/gradle");
   // Windows 上 spawnSync 无法直接执行 shebang 脚本（会得到 status=null）→ 必须经 shell

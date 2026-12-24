@@ -35,38 +35,35 @@
 
 ## 二、功能记录
 
-### 0.46.0（versionCode 107）· 2026-12-25 · 液态玻璃按 lbx-liquid-glass 标准接入
+### 0.46.0（versionCode 107）· 2026-12-25 · 液态玻璃按 lbx-liquid-glass 标准接入与实机光效调优
 
-- **类型**：完善（B 段 +1）—— 引入一整套外部标准改造已有界面能力，不改业务功能。
-- **来源**：`lbx-liquid-glass` skill（WebGL2 真折射 + CSS 降级的液态玻璃标准），
-  按其「改造已有网页」路径接入；skill 的 `glass.css` / `glass.js` **字节级原样**进仓。
+- **类型**：完善（B 段 +1）—— 引入 `lbx-liquid-glass` 标准改造界面能力，并完成 Android 15 实机审查与光效调优。
+- **来源**：`lbx-liquid-glass` skill（WebGL2 真折射 + CSS 降级的液态玻璃标准），按「改造已有网页」路径接入，并对齐项目全局「UI 指针跟随光效与伪元素容器边界强约束」。
 - **交付**：
   | 文件 | 角色 |
   |---|---|
-  | `glass.css` / `glass.js` | 标准核心：材质令牌、弹簧按压、触点高光、Ultra→Standard→Lite 降级 |
-  | `vcix-glass-scene.js`（新） | 极光 canvas 场景（15fps 漂移 + 光带），**Ultra 档的采样源**；CSS 极光已删 |
-  | `vcix-skins.css` | 删 CSS 极光；新增「一·五 桥接层」把标准材质抬到 ID 级；开关弹簧化 |
-  | `vcix-skin.js` | 配色 → `--lg-*` 映射、挂载/销毁生命周期、动态面补标观察者、🎨 面板显示渲染档位 |
+  | `glass.css` / `glass.js` | 标准核心 + 调优：材质令牌、深色镜面内环去粉白化、弹簧按压、局部像素定半径光斑（`--lg-px`/`--lg-py` + `72px`）、`refresh()` 动态按钮补绑、触屏 `@media(hover:hover)` 隔离、Ultra→Standard→Lite 降级 |
+  | `vcix-glass-scene.js`（新） | 极光 canvas 场景（15fps 漂移 + 顶部中段极光冠补光 + 光带），**Ultra 档采样源**；`destroy()` 完整解绑 `resize` |
+  | `vcix-skins.css` | 删 CSS 极光；「一·五 桥接层」抬特异度；顶栏 Ultra 清透薄雾（`--lg-fill: rgba(255,255,255,.04)`）；主按钮染色内环；`#updateBanner` 悬浮圆角胶囊；可滚动玻璃框（`#appSelectMenu` 等）免伪元素断层；开关弹簧化 |
+  | `vcix-skin.js` | 配色 → `--lg-*` 映射、挂载/销毁生命周期（`patchSetTheme` 补调 `stopGlass()` 防切经典泄漏）、动态面补标同步 `lgUI.refresh()`、🎨 面板显示渲染档位 |
+  | `style.css` | `#drawer`（项目文件）面板头改为流式行首标题 + 紧凑间距，修复 260px 宽下标题叠压 `⟳` 与 `×` 右侧越界 |
+  | `tools/tests/liquid-glass.test.mjs` | 新增 4 条单测锁定同选择器闭合包含块、局部像素定半径光斑、`refresh()` 动态绑定与 `setTheme` 清场 |
 - **渲染分区**（skill 指引：大面板保阅读、能采样的面才上真折射）：
-  **#topbar = Ultra**（背后永远是纯极光，采样正确，`data-lens=12 strength=0.65`）；
-  其余面板/弹窗 = Standard（backdrop-filter，`--lg-soft:16px` 比 skill 默认 13px 略高，压代码可读性优先）；
-  按钮只做半透明 + 弹簧 + 高光（**不加 backdrop-filter**，沿用本项目性能红线）。
-- **踩坑三连（都已修复，改这套东西前必读）**：
-  1. **`--lg-*` 必须写在 body 上**：glass.css 把令牌定义在 `.lg-root`（=body），
-     CSS 变量就近定义优先 —— 只写 html 会被 body 上的默认值整个遮蔽（用户配色失灵）。
-  2. **`:root` 是伪类不吃 id 档**：桥接层特异度写成 `:root[data-skin]+属性` 只有 (0,3,1)，
-     打不过 style.css 的 `#topbar` (1,0,1) —— 必须把表面 ID 列表写进选择器才赢。
-  3. **`resize()` 误调不存在的 `redraw()`**：ReferenceError 把 `startGlass` 整个打断、
-     mount 被跳过（现象：拆装往返后 `uiQuality` 为 null、透镜不创建）。
-- **验证**（IAB 浏览器实测，2026-12-25）：
-  - 首载：`tier=ultra`、透镜画布 1200×44、场景 1280×720（1:1 CSS 像素）、39 个面打标、`--lg-*` 用户色生效；
-  - 弹簧按压 `--lg-press` 0→0.3072 动画中值实测、触点高光 `--lg-x/y` 跟随实测；
-  - 皮肤往返（玻璃→经典→玻璃）：拆卸全清（场景/透镜/标记/变量归零）、重挂零异常、透镜复绘；
-  - 🎨 面板显示「当前渲染档位：ULTRA」。
-  - **环境限制**：IAB 测试环境 rAF 间歇停摆（空白页正常、本页重负载时部分时间窗停摆，会自愈）——
-    弹簧释放后的回弹值在停摆窗口内会冻结；真实 WebView 不受影响，代码路径与 skill 原版一致。
-  - **未验证**：禁 WebGL 的 Standard/Lite 实机降级、`prefers-reduced-motion` 实机、真机（平板）折射观感。
-- **混淆**：`obfuscate-www.js` TARGETS +`glass.js`、`vcix-glass-scene.js`（12/12 通过）。
+  **#topbar = Ultra**（背后恒为纯极光 + 顶部极光冠，采样连续无黑洞，`data-lens=12 strength=0.65`）；
+  其余面板/弹窗 = Standard（`backdrop-filter`，`--lg-soft:16px` 保代码可读性）；
+  按钮只做半透明 + 弹簧 + 局部像素定半径高光（**不加 backdrop-filter**，严守性能红线）。
+- **接入与实机审查修复的坑（改这套东西前必读）**：
+  1. **`--lg-*` 必须同时写到 body**：`glass.css` 把令牌定义在 `.lg-root`（=body），只写 `html` 会被 `body` 默认值遮蔽。
+  2. **`:root` 是伪类不吃 id 档**：桥接层必须把表面 ID 列表写进选择器才能盖过 `style.css` 的 `#topbar` (1,0,1)。
+  3. **`resize()` 误调不存在的 `redraw()`**：曾导致 `startGlass` 中断跳过挂载（已修为 `drawFrame`）。
+  4. **深色模式亮色内发光造成 3px 粉白描边**：原 `#ffffff80`/`#ffffff52` + `--lg-hair:.55` 为浅色玻璃口径，深色下淹没染色主按钮；现按亮/暗拆出 `--lg-rim-hi/lo/shade`，深色收敛为 1px 锐利镜面边 + 主按钮同色染色内环。
+  5. **动态后注入按钮（`#btnAccount`）与光斑边界**：`ai-account.js` 晚于 `mount()` 注入顶栏按钮，原 `MutationObserver` 只补 `data-glass` 未绑事件；现 `LBXGlass` 暴露 `refresh()` 随补标联动绑定，光斑统一走局部像素 `--lg-px`/`--lg-py` 定半径 `72px` 且同选择器闭合 `position:relative;overflow:hidden;isolation:isolate`，触屏抬手零死光斑残留。
+  6. **`setTheme` 切经典漏调 `stopGlass()` 与可滚动框伪元素截断**：均已修复并由单测与 CDP 门禁盯住。
+- **验证**（MuMu Android 15 · API 35 · Adreno 640 WebGL2 + `android` CLI + CDP 实测，2026-12-25）：
+  - 首载：`tier=ultra`、透镜画布 1200×51、场景 1098×594（1:1 CSS 像素）、顶栏全宽极光真折射；
+  - 悬停/按压门禁：全量 13 个 `[data-glass]` 按钮逐个断言 `position!=='static'` 且 `overflow==='hidden'`，局部像素 `72px` 光斑严格裁剪在单控件内（含动态 `#btnAccount` 与宽条 `#btnSend`），零跨钮串光、抬手零残留；
+  - 档位降级与无障碍实测：`Standard`（销透镜、退回 `blur(16px)`）、`Lite`（`backdrop-filter:none` + 实底）、`prefers-reduced-motion: reduce`（过渡压至 `0.01ms` + 极光停帧）、`setTheme` 经典↔玻璃往返零残留全部实机通过；
+  - 门禁：`node tools/verify.mjs --build` **35/35 全绿**（混淆 12/12、单测 83 → **87 通过**、双变体 APK 各 **18/18** 断言通过）。
 
 ### 0.45.1（versionCode 106）· 2026-12-09 · 修：更新包下错地方
 

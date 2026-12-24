@@ -1484,6 +1484,15 @@ button:focus-visible, input:focus, textarea:focus, select:focus {
  * ============================================================ */
 /* 面板头按钮：紧凑头里的最小合理热区 */
 .modHead button { padding: 6px 10px; min-width: 30px; min-height: 30px; }
+/* 文件资源面板头（#drawer 默认 260px 宽，含 4 个操作钮 + 摇杆 + 关闭×）：
+   绝对居中标题会与 ⟳ 重叠且把 × 挤出右边界；改为行首流式标题 + 紧凑间距，全宽不重叠不裁切 */
+#drawer .modHead { gap: 4px; padding: 6px 6px; }
+#drawer .modHead .modTitle {
+  position: static; left: auto; top: auto; transform: none;
+  max-width: 64px; margin-right: 2px; flex: 0 1 auto;
+}
+#drawer .modHead button { padding: 4px 7px; min-width: 26px; min-height: 28px; font-size: 12px; }
+#drawer .modHead .modWidthJoy { flex: 0 1 38px; min-width: 32px; margin: 0 2px 0 auto; }
 /* 独立小操作：一律 36px 起（历史删除×、目录上移、免存、面板×、附件×、插件×） */
 .chatListDel, #dpUp, #btnNoSave, .attachX, .plugX, .plugTrash {
   min-width: 36px; min-height: 36px;

@@ -36,8 +36,10 @@
     var a3 = cssVar("--vcix-aurora-3-rgb", "168,85,247");
     var gp = cssVar("--vcix-glass-rgb", "28,38,88");
     // [rx%, ry%, x%, y%, rgb, alpha, stop] —— 顺序 = CSS background 第一层在前
+    // 顶部中段补一层极光冠（aurora3 @ 50%,5%），让悬浮 #topbar 的 Ultra 真折射全宽都有光谱可采样，不留中段纯黑空洞
     return [
       [0.40, 0.36, 0.16, 0.20, a1, 0.70, 0.66],
+      [0.50, 0.28, 0.50, 0.05, a3, 0.42, 0.75],
       [0.36, 0.40, 0.84, 0.16, a2, 0.60, 0.68],
       [0.44, 0.38, 0.74, 0.80, a3, 0.55, 0.68],
       [0.34, 0.34, 0.24, 0.84, a2, 0.50, 0.70],
@@ -191,6 +193,7 @@
     destroy: function () {
       this.stop();
       try { document.removeEventListener("visibilitychange", onVisibility); } catch (e) {}
+      try { window.removeEventListener("resize", resize); } catch (e) {}
       if (canvas) { canvas.remove(); }
       canvas = null; ctx = null;
     },

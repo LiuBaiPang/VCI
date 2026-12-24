@@ -160,30 +160,45 @@
       }
       if(active.size)invalidate();
     }
-    for(const el of root.querySelectorAll('[data-glass]')){
+    const bound=new WeakSet(),tracked=new Set(),springs=[];
+    function bindEl(el){
+      if(bound.has(el)||el===root)return;
+      bound.add(el);tracked.add(el);
       const spring={el,x:0,v:0,to:0,last:0};
       function press(to){
+        if(to>0)el.dataset.pressing='1'; else delete el.dataset.pressing;
         spring.to=to;spring.last=performance.now();active.add(spring);invalidate();
       }
       function light(e){
         const r=el.getBoundingClientRect();
-        el.style.setProperty('--lg-x',((e.clientX-r.left)/r.width*100)+'%');
-        el.style.setProperty('--lg-y',((e.clientY-r.top)/r.height*100)+'%');
+        const lx=e.clientX-r.left,ly=e.clientY-r.top;
+        el.style.setProperty('--lg-px',lx.toFixed(1)+'px');
+        el.style.setProperty('--lg-py',ly.toFixed(1)+'px');
+        if(r.width>0&&r.height>0){
+          el.style.setProperty('--lg-x',(lx/r.width*100).toFixed(2)+'%');
+          el.style.setProperty('--lg-y',(ly/r.height*100).toFixed(2)+'%');
+        }
       }
       el.addEventListener('pointermove',light,{signal});
       if(el.matches('button,[data-spring]')) {
+        springs.push(press);
         el.addEventListener('pointerdown',e=>{if(e.button===0){light(e);press(1)}},{signal});
         for(const ev of ['pointerup','pointercancel','lostpointercapture','pointerleave'])
           el.addEventListener(ev,()=>press(0),{signal});
-        window.addEventListener('blur',()=>press(0),{signal});
       }
     }
+    function bindAll(){
+      if(disposed)return;
+      for(const el of root.querySelectorAll('[data-glass]'))bindEl(el);
+    }
+    window.addEventListener('blur',()=>{for(const p of springs)p(0)},{signal});
+    bindAll();
     const obs=new ResizeObserver(()=>invalidate(true));obs.observe(root);
     if(source)obs.observe(source);
     window.addEventListener('scroll',()=>{if(lenses.size)invalidate()},{signal,capture:true,passive:true});
     transparent.addEventListener('change',()=>choose(mode),{signal});
     choose(mode);
-    return {invalidate, get quality(){return quality},
+    return {invalidate, refresh:bindAll, get quality(){return quality},
       update(patch){
         Object.assign(opts,patch);
         if('mode' in patch){bad=false;choose(patch.mode)}
@@ -192,7 +207,11 @@
       destroy(){
         disposed=true;abort.abort();obs.disconnect();cancelAnimationFrame(raf);
         for(const l of lenses.values())l.destroy();
-        lenses.clear();active.clear();delete root.dataset.glass;
+        for(const el of tracked){
+          delete el.dataset.pressing;
+          for(const k of ['--lg-px','--lg-py','--lg-x','--lg-y','--lg-press'])el.style.removeProperty(k);
+        }
+        tracked.clear();lenses.clear();active.clear();delete root.dataset.glass;
       }
     };
   }
