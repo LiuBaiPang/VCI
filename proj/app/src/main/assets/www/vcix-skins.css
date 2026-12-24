@@ -27,57 +27,35 @@
  * 兼容：-webkit- 前缀全保留（WebView）；@supports 兜底老内核；
  * prefers-reduced-motion 停掉全部动画。
  *
- * 加载顺序：必须在 style.css 之后（同为 :root 级属性选择器，靠顺序取胜）。
+ * 0.46.0 起接入 lbx-liquid-glass 标准（见「一·五 桥接层」）：
+ *   · 材质核心来自 glass.css（LBX 标准），本文件的桥接层把它提升到 ID 级生效；
+ *   · 极光改为 canvas（#lgScene，vcix-glass-scene.js），是顶栏 Ultra 真折射的采样源；
+ *   · 弹簧按压 / 触点高光 / 档位降级（Ultra→Standard→Lite）由 glass.js 驱动；
+ *   · 本文件保留：VCI 语义令牌、布局、入场动效、VCI 按钮语言与经典皮肤隔离。
+ *
+ * 加载顺序：必须在 style.css 之后、glass.css 之前无关紧要（桥接层特异度更高），
+ * 但必须在 style.css 之后（同为 :root 级属性选择器，靠顺序取胜）。
  * 经典皮肤零改动：所有规则都限定在 :root[data-skin="liquid"] 下。
  * ============================================================ */
 
-/* ===== 〇、幕后极光 v2：玻璃要折射的东西（三个颜色可由用户在 🎨 里改） ===== */
+/* ===== 〇、极光场景（0.46.0：canvas 版，lbx-liquid-glass 标准接入） =====
+   极光改为 #lgScene canvas（vcix-glass-scene.js 绘制并做 15fps 漂移动画），
+   它同时是 Ultra 档真折射的采样源 —— CSS 渐变是采样不到的，所以必须换成 canvas。
+   旧的 body::before / body::after（极光层 + 高光带）与两个 keyframes 已移除。 */
 :root[data-skin="liquid"] { background: var(--vcix-page, #05070f); }
 
-/* body 自身必须透明，否则它的背景会盖住 z-index:-1 的极光层
+/* body 自身必须透明，否则它的背景会盖住 z-index:-1 的极光 canvas
    （绘制顺序：容器背景 → 负 z-index 子树 → 常规流内容） */
 :root[data-skin="liquid"] body { background: transparent; }
 
-:root[data-skin="liquid"] body::before {
-  content: "";
+#lgScene {
   position: fixed;
-  inset: -30%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: -1;
   pointer-events: none;
-  background:
-    radial-gradient(40% 36% at 16% 20%, rgba(var(--vcix-aurora-1-rgb, 99,102,241),.70), transparent 66%),
-    radial-gradient(36% 40% at 84% 16%, rgba(var(--vcix-aurora-2-rgb, 6,182,212),.60), transparent 68%),
-    radial-gradient(44% 38% at 74% 80%, rgba(var(--vcix-aurora-3-rgb, 168,85,247),.55), transparent 68%),
-    radial-gradient(34% 34% at 24% 84%, rgba(var(--vcix-aurora-2-rgb, 20,184,166),.50), transparent 70%),
-    radial-gradient(28% 30% at 60% 42%, rgba(var(--vcix-aurora-1-rgb, 99,102,241),.34), transparent 72%),
-    radial-gradient(70% 60% at 50% 50%, rgba(var(--vcix-glass-rgb, 28,38,88),.55), transparent 76%);
-  animation: vcixAurora 45s ease-in-out infinite alternate;
-}
-@keyframes vcixAurora {
-  0%   { transform: translate3d(-1.5%, -1%, 0) scale(1.05); }
-  50%  { transform: translate3d(2%, 1.5%, 0) scale(1.14); }
-  100% { transform: translate3d(-1%, 2.5%, 0) scale(1.07); }
-}
-
-/* 高光带：一条缓慢漂移的斜向光带，给玻璃提供「有东西在反光」的光源。
-   （HIG：Liquid Glass 的质感来自对背后内容的折射与高光，纯静态渐变会像磨砂贴纸） */
-:root[data-skin="liquid"] body::after {
-  content: "";
-  position: fixed;
-  inset: -40%;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(115deg,
-    transparent 40%,
-    rgba(255,255,255,.045) 48%,
-    rgba(255,255,255,.09) 51%,
-    rgba(255,255,255,.04) 54%,
-    transparent 62%);
-  animation: vcixSheen 26s ease-in-out infinite alternate;
-}
-@keyframes vcixSheen {
-  from { transform: translate3d(-16%, -6%, 0); }
-  to   { transform: translate3d(16%, 6%, 0); }
+  display: block;
 }
 
 /* ===== 一、配色令牌（半透明化；名字与经典皮肤完全一致，业务代码零改动） ===== */
@@ -150,11 +128,24 @@
     inset 0 -1px 0 rgba(0,0,0,.22),
     inset 0 0 0 1px rgba(255,255,255,.06);
   --glass-shade: 0 12px 36px rgba(0,0,0,.38), 0 2px 8px rgba(0,0,0,.22);
-  --lg-blur: blur(32px) saturate(190%);
+
+  /* LBX 标准的 Standard 档模糊半径（glass.css 默认 13px；VCI 面板常压在代码/终端上，
+     可读性优先，提到 16px。桥接层的 backdrop-filter 用它）。 */
+  --lg-soft: 16px;
 }
 
-/* ===== 二、玻璃大面（加 backdrop-filter 的只有这几类；regular 档） ===== */
+/* ===== 一·五、LBX 标准材质桥接（lbx-liquid-glass → VCI 的 ID 级样式表） =====
+   特异度账（0.46.0 踩坑后修正）：
+   · glass.css 的 `.lg-root [data-glass]` 是 (0,3,1) —— 打不过 style.css 的
+     `#topbar` 这类 ID 规则 (1,0,1)（:root 是伪类，不吃 id 档！）；
+   · 所以桥接必须把**表面 ID 列表**写进选择器 → (1,2,1) 稳赢 (1,0,1)；
+   · 按钮没有 ID 级竞争者，glass.css 原生规则即可生效（本列表也不含按钮，
+     仅 #chatJump 这类按钮型表面靠 glass.css + 第五节按钮语言，不走这里）。
+   不搬 position/overflow：搬了会打坏 fixed 菜单与设置页滚动（glass.css 原样
+   按低特异度生效，恰好各得其所）。值全部来自 --lg-*（vcix-skin.js 按用户配色推导）。 */
 :root[data-skin="liquid"] #topbar,
+:root[data-skin="liquid"] #envBanner,
+:root[data-skin="liquid"] #updateBanner,
 :root[data-skin="liquid"] .mod,
 :root[data-skin="liquid"] #settingsBox,
 :root[data-skin="liquid"] #appModalBox,
@@ -172,14 +163,67 @@
 :root[data-skin="liquid"] #mcpPanel,
 :root[data-skin="liquid"] #fileCtxMenu,
 :root[data-skin="liquid"] #cachePanel,
-:root[data-skin="liquid"] #sendModeMenu {
-  background-image: var(--glass-sheen);
-  background-color: var(--glass-fill);
-  backdrop-filter: var(--lg-blur);
-  -webkit-backdrop-filter: var(--lg-blur);
-  box-shadow: var(--glass-shade), var(--glass-edge);
-  border: 1px solid rgba(255,255,255,.14);
+:root[data-skin="liquid"] #sendModeMenu,
+:root[data-skin="liquid"] #setStickyBar,
+:root[data-skin="liquid"] #tipBubble {
+  isolation: isolate;
+  border: none;
+  background: var(--lg-face);
+  color: inherit;
+  /* 文字直接坐在玻璃上：给一层 --lg-fill（= --lg-pane）保可读性（skill 的建议做法） */
+  --lg-fill: var(--lg-pane);
+  box-shadow: 0 12px 30px -12px #10245335, 0 2px 4px #233b6012;
+  backdrop-filter: blur(var(--lg-soft, 16px)) saturate(1.25);
+  -webkit-backdrop-filter: blur(var(--lg-soft, 16px)) saturate(1.25);
 }
+/* 性能红线：按钮不做离屏模糊（glass.js 的弹簧按压与触点高光仍然生效） */
+:root[data-skin="liquid"] button[data-glass] {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* Ultra 档：透镜画布已画出整块玻璃材质，背景模糊与填充必须让位（否则 shader 被盖住）。
+   :has(> .lg-optics) 保证只对真正挂了透镜的面生效；当前唯一透镜面是 #topbar，
+   将来给别的面加 data-lens 时把它的 ID 补进这条选择器。 */
+:root[data-skin="liquid"] body[data-glass="ultra"] #topbar:has(> .lg-optics) {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* Lite 档（无 backdrop-filter 内核 / 减少透明度偏好）：实底保可读（列表同桥接） */
+:root[data-skin="liquid"] body[data-glass="lite"] #topbar,
+:root[data-skin="liquid"] body[data-glass="lite"] #envBanner,
+:root[data-skin="liquid"] body[data-glass="lite"] #updateBanner,
+:root[data-skin="liquid"] body[data-glass="lite"] .mod,
+:root[data-skin="liquid"] body[data-glass="lite"] #settingsBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #appModalBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #chatListBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #newProjBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #attachBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #pluginInstallBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #accountBox,
+:root[data-skin="liquid"] body[data-glass="lite"] #themePalette,
+:root[data-skin="liquid"] body[data-glass="lite"] #appSelectMenu,
+:root[data-skin="liquid"] body[data-glass="lite"] #colorWheel,
+:root[data-skin="liquid"] body[data-glass="lite"] #modMenu,
+:root[data-skin="liquid"] body[data-glass="lite"] #fileMenu,
+:root[data-skin="liquid"] body[data-glass="lite"] #skillsPanel,
+:root[data-skin="liquid"] body[data-glass="lite"] #mcpPanel,
+:root[data-skin="liquid"] body[data-glass="lite"] #fileCtxMenu,
+:root[data-skin="liquid"] body[data-glass="lite"] #cachePanel,
+:root[data-skin="liquid"] body[data-glass="lite"] #sendModeMenu,
+:root[data-skin="liquid"] body[data-glass="lite"] #setStickyBar,
+:root[data-skin="liquid"] body[data-glass="lite"] #tipBubble {
+  background: var(--lg-fallback);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  --lg-fill: transparent;
+}
+:root[data-skin="liquid"] body[data-glass="lite"] [data-glass]::after { background: none !important; }
+
+/* ===== 二、玻璃大面（0.46.0：材质移交 LBX 标准） =====
+   原来这里是一整段 backdrop-filter 材质声明；接入 lbx-liquid-glass 后，
+   这些面统一由「一·五 桥接层 + glass.css」提供材质（vcix-skin.js 给它们打
+   data-glass 标记），本段只保留 VCI 特有的圆角与入场动效。 */
 
 /* 弹窗盒子：单独放大圆角 + spring 入场 */
 :root[data-skin="liquid"] #appModalBox,
@@ -222,21 +266,16 @@
   margin: 8px 10px 0;
   border-radius: 20px;
   min-height: 46px;
-  border: none;
-  box-shadow: var(--glass-shade), var(--glass-edge);
+  /* 材质（填充/投影/边缘环）走桥接层；顶栏是唯一挂 data-lens 的 Ultra 面 */
 }
 
-/* 环境提示条：同为悬浮条，琥珀色染色玻璃 */
+/* 环境提示条：同为悬浮条，琥珀色染色玻璃（材质走桥接层，这里只叠色） */
 :root[data-skin="liquid"] #envBanner {
   margin: 6px 10px 0;
   border-radius: 14px;
   border: 1px solid rgba(251,191,36,.30);
-  background:
-    linear-gradient(180deg, rgba(251,191,36,.14), rgba(251,191,36,.07)),
-    var(--glass-fill);
-  backdrop-filter: var(--lg-blur);
-  -webkit-backdrop-filter: var(--lg-blur);
-  box-shadow: var(--glass-edge);
+  color: var(--c-warn);
+  --lg-fill: rgba(251,191,36,.14);
 }
 
 /* 滑轨预览条：胶囊化 */
@@ -262,7 +301,7 @@
 :root[data-skin="liquid"] .mod {
   border-radius: var(--radius-l);
   margin: 0 4px;
-  border: 1px solid rgba(255,255,255,.10);
+  /* 边框与材质走桥接层（原 1px 白边由 LBX 边缘环替代） */
 }
 /* 滑轨上下留出呼吸位，让极光从面板间隙透出来（box-sizing 全局 border-box，不会超高） */
 :root[data-skin="liquid"] #rail { padding: 7px 0; }
@@ -300,9 +339,17 @@
     border-color: rgba(255,255,255,.24);
   }
 }
-:root[data-skin="liquid"] button:active:not(:disabled) {
+:root[data-skin="liquid"] button:not([data-glass]):active:not(:disabled) {
   background: rgba(255,255,255,.15);
   transform: scale(.96);
+}
+/* 打了 data-glass 的按钮（LBX 标准）：按压形变由 glass.js 的 --lg-press 逐帧驱动，
+   CSS 不再对 transform 做过渡（否则双重平滑拖尾）；背景/描边过渡保留。
+   上一行的 :active 规则显式排除 [data-glass]，免得 scale(.96) 压过弹簧。 */
+:root[data-skin="liquid"] button[data-glass] {
+  transition: background .15s, border-color .15s, box-shadow .15s;
+  transform: scale(calc(1 + var(--lg-press, 0) * .032));
+  touch-action: manipulation;
 }
 :root[data-skin="liquid"] button:disabled { opacity: .4; transform: none; }
 :root[data-skin="liquid"] button:focus-visible {
@@ -428,6 +475,16 @@
 
 /* iOS 开关：未选中轨道提亮一点，免得在玻璃上看不见 */
 :root[data-skin="liquid"] .switch .slider { background: rgba(255,255,255,.18); }
+/* 开关弹性（LBX 标准）：滑块用过冲弹簧曲线，按压有 squash 反馈 */
+:root[data-skin="liquid"] .switch .slider:before {
+  transition: transform .35s cubic-bezier(.18,1.46,.38,1), background .2s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-skin="liquid"] .switch .slider:active:before { transform: scale(1.18,.93); }
+  :root[data-skin="liquid"] .switch input:checked + .slider:active:before {
+    transform: translateX(20px) scale(1.18,.93);
+  }
+}
 
 /* 自定义下拉触发按钮 */
 :root[data-skin="liquid"] .aselBtn {
@@ -672,29 +729,14 @@
   box-shadow: inset 0 1px 0 rgba(255,255,255,.30), 0 4px 18px rgba(251,113,133,.30);
 }
 
-/* ===== 设置分区重构组件的玻璃化（P1-2） ===== */
+/* ===== 设置分区重构组件的玻璃化（P1-2；0.46.0 材质移交桥接层） ===== */
 :root[data-skin="liquid"] #setStickyBar {
-  background-color: rgba(var(--vcix-glass-rgb, 18,22,42),.44);
-  background-image: var(--glass-sheen);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  /* 底部常驻条：叠一层更亮的填充，与设置面板本体拉开层次 */
+  --lg-fill: rgba(255,255,255,.08);
 }
 :root[data-skin="liquid"] #tipBubble {
-  background-color: rgba(var(--vcix-glass-rgb, 18,22,42),.80);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255,255,255,.20);
-  box-shadow: var(--glass-shade), var(--glass-edge);
   color: var(--c-text-dim);
 }
 :root[data-skin="liquid"] .setBody { scrollbar-width: thin; }
 
-/* 聊天流组件玻璃化（P2-1） */
-:root[data-skin="liquid"] #chatJump {
-  background-color: rgba(var(--vcix-glass-rgb, 18,22,42),.75);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(20px) saturate(170%);
-  -webkit-backdrop-filter: blur(20px) saturate(170%);
-  border: 1px solid rgba(255,255,255,.20);
-  box-shadow: var(--glass-shade), var(--glass-edge);
-}
+/* 聊天流组件玻璃化（P2-1；0.46.0 材质移交桥接层，按钮弹簧按压由 glass.js 接管） */

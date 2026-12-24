@@ -1,0 +1,43 @@
+/* LBX material and controls. Scope the custom properties on a parent. */
+.lg-root{--lg-ink:#101e3a;--lg-sub:#354568;--lg-face:rgba(255,255,255,.41);--lg-hair:rgba(255,255,255,.76);--lg-fallback:#f1f5ff;--lg-accent:#1757ed;--lg-track:rgba(25,46,91,.17);--lg-btn:#192747;--lg-copy:white;--lg-pane:rgba(248,251,255,.54);color:var(--lg-ink);color-scheme:light}
+.lg-root[data-theme=dark]{--lg-ink:#f6f9ff;--lg-sub:#d4def7;--lg-face:rgba(18,28,54,.53);--lg-hair:rgba(255,255,255,.38);--lg-fallback:#202b45;--lg-accent:#92c3ff;--lg-track:rgba(199,220,255,.26);--lg-btn:#e5efff;--lg-copy:#0f1a38;--lg-pane:rgba(14,20,42,.72);color-scheme:dark}
+.lg-root [data-glass]{
+  position:relative;isolation:isolate;overflow:hidden;
+  border:none;background:var(--lg-face);color:inherit;
+  box-shadow:0 12px 30px -12px #10245335,0 2px 4px #233b6012;
+  backdrop-filter:blur(var(--lg-soft,13px)) saturate(1.25);
+  -webkit-backdrop-filter:blur(var(--lg-soft,13px)) saturate(1.25)
+}
+.lg-root [data-glass]::before,.lg-root [data-glass]::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none
+}
+.lg-root [data-glass]::before{
+  z-index:-1;background:linear-gradient(127deg,#ffffff25,transparent 46%,#ffffff10),var(--lg-fill,transparent)
+}
+.lg-root [data-glass]::after{
+  box-shadow:inset 0 0 0 1px var(--lg-hair),inset 1px 2px 3px #ffffff80,inset -1px -2px 4px #ffffff52,inset 0 -6px 12px -9px #0d236b55;
+  z-index:2
+}
+.lg-root .lg-optics{display:block;width:100%;height:100%;position:absolute;inset:0;z-index:-2;pointer-events:none}
+.lg-root[data-glass=ultra] [data-glass]:has(> .lg-optics){backdrop-filter:none;-webkit-backdrop-filter:none;background:transparent}
+.lg-root button[data-glass]{transform:scale(calc(1 + var(--lg-press,0) * .032));touch-action:manipulation}
+.lg-root [data-glass]:is(button,[data-spring]):is(:hover,:active)::after{background:radial-gradient(circle at var(--lg-x,50%) var(--lg-y,30%),rgb(255 255 255 / calc(.19 + var(--lg-press,0) * .26)),transparent 55%)}
+.lg-root :focus-visible{outline:3px solid var(--lg-accent);outline-offset:4px}
+.lg-root button:disabled{cursor:not-allowed;opacity:.55}
+.lg-root .lg-primary{background:var(--lg-btn);color:var(--lg-copy);border:none;border-radius:30px;padding:12px 24px;font-weight:600}
+.lg-root .lg-switch{appearance:none;width:52px;height:31px;cursor:pointer;border-radius:32px;position:relative;background:var(--lg-track);box-shadow:inset 0 1px 3px #0c183529;transition:background .2s;margin:0;flex:none}
+.lg-root .lg-switch:checked{background:#1b63eb}
+.lg-root .lg-switch::after{content:"";position:absolute;inset:3px auto auto 3px;width:25px;height:25px;box-sizing:border-box;border-radius:100%;background:linear-gradient(155deg,#fff,#edf2ff);box-shadow:0 2px 4px #12244f45,inset 0 0 0 1px #fff;transition:transform .35s cubic-bezier(.18,1.46,.38,1)}
+.lg-root .lg-switch:checked::after{transform:translateX(21px)}
+@media(prefers-reduced-motion:no-preference){
+ .lg-root .lg-switch:active::after{transform:translateX(3px) scale(1.18,.93)}
+ .lg-root .lg-switch:checked:active::after{transform:translateX(18px) scale(1.18,.93)}
+}
+.lg-root input[type=range]{appearance:none;display:block;margin:0;height:32px;width:100%;background:linear-gradient(to right,var(--lg-accent) 0 var(--fill,50%),var(--lg-track) var(--fill,50%) 100%) center/100% 5px no-repeat;cursor:pointer;border-radius:20px;accent-color:var(--lg-accent)}
+.lg-root input[type=range]::-webkit-slider-thumb{appearance:none;width:32px;height:22px;border-radius:18px;background:linear-gradient(155deg,#fff,#e8f0ff);border:1px solid white;box-shadow:0 2px 7px #172a5644;transition:transform .3s cubic-bezier(.16,1.6,.3,1)}
+.lg-root input[type=range]:active::-webkit-slider-thumb{transform:scale(1.24);background:#ffffffcb}
+.lg-root input[type=range]::-moz-range-thumb{width:32px;height:22px;border-radius:18px;background:#fff;border:1px solid white;box-shadow:0 2px 7px #172a5644}
+.lg-root[data-glass=lite] [data-glass]{background:var(--lg-fallback);backdrop-filter:none;-webkit-backdrop-filter:none;--lg-fill:transparent}
+.lg-root[data-glass=lite] [data-glass]::after{background:none!important}
+@media(prefers-reduced-motion:reduce){.lg-root [data-glass],.lg-root input,.lg-root input::after{transition:none!important;animation:none!important}.lg-root input[type=range]:active::-webkit-slider-thumb{transform:none}}
+@media(forced-colors:active){.lg-root [data-glass]{outline:1px solid CanvasText}.lg-root input[type=range],.lg-root .lg-switch{appearance:auto}}

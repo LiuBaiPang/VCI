@@ -7,6 +7,10 @@
  *   ② 液态玻璃 —— iOS 27 质感的真透明玻璃：浮动玻璃条顶栏 + 镜面边缘
  *                 高光 + 染色玻璃主按钮 + 彩色极光背景（VCI-GLASS 分支重做）。
  *                 配色存在本模块的 vcix.glassColors.v1 里。
+ *                 0.46.0 起按 lbx-liquid-glass 标准接入：材质核心 glass.css、
+ *                 行为核心 glass.js（弹簧按压/触点高光/Ultra→Lite 降级）、
+ *                 极光改为 canvas 场景（vcix-glass-scene.js）供顶栏真折射采样，
+ *                 本模块负责配色 → --lg-* 映射与挂载/销毁生命周期。
  * 两套的配色互不干扰：切过去再回来，各自的颜色都还在。
  *
  * 玻璃的配色为什么不能沿用经典那套：
@@ -104,27 +108,31 @@
   // ============================================================
   // 玻璃配色 → 行内 CSS 变量
   // ============================================================
+  /* 每项记 {el, k}：--lg-* 要同时写在 body 上（见 applyGlassColors 注释），
+     只记 key 的话清不掉 body 那份。 */
   let glassVarKeys = [];
 
   function clearGlassVars() {
-    const root = document.documentElement;
-    glassVarKeys.forEach(k => { try { root.style.removeProperty(k); } catch (e) {} });
+    glassVarKeys.forEach(e => { try { e.el.style.removeProperty(e.k); } catch (err) {} });
     glassVarKeys = [];
   }
 
   /**
    * 由 6 个用户色推导整套玻璃变量。
    * 要点：底色明暗决定文字用亮还是暗 → 选浅色玻璃底也能正常用。
+   * 0.46.0 起同时输出 LBX 标准的 --lg-*（glass.css 的材质令牌）：
+   * 结构、动效、降级全部走标准，颜色仍由用户的 6 色驱动。
    */
   function glassVars(c) {
     const dark = lum(c.base) < 0.5;
     const text = dark ? "#eef2ff" : "#141a2c";
     const accRgb = toRgbTriplet(c.accent);
+    const baseRgb = toRgbTriplet(c.base);
     return {
       "--vcix-aurora-1-rgb": toRgbTriplet(c.aurora1),
       "--vcix-aurora-2-rgb": toRgbTriplet(c.aurora2),
       "--vcix-aurora-3-rgb": toRgbTriplet(c.aurora3),
-      "--vcix-glass-rgb": toRgbTriplet(c.base),
+      "--vcix-glass-rgb": baseRgb,
       "--vcix-page": dark ? mix(c.base, "#000000", 0.72) : mix(c.base, "#ffffff", 0.55),
       "--vcix-sheen-max": dark ? "0.10" : "0.42",   // 浅色玻璃需要更强的顶部高光才看得出"玻璃"
       "--vcix-edge": dark ? "0.20" : "0.55",
@@ -142,6 +150,17 @@
       "--c-danger": dark ? "#fb7185" : "#c0002b",
       "--c-ok-rgb": dark ? "74,222,128" : "15,122,55",
       "--c-warn-rgb": dark ? "251,191,36" : "138,83,0",
+      /* --- LBX 标准材质令牌（glass.css 消费） --- */
+      "--lg-ink": text,
+      "--lg-sub": mix(text, c.base, 0.30),
+      "--lg-face": "rgba(" + baseRgb + "," + (dark ? ".32" : ".34") + ")",
+      "--lg-hair": dark ? "rgba(255,255,255,.55)" : "rgba(255,255,255,.76)",
+      "--lg-fallback": dark ? mix(c.base, "#000000", 0.10) : mix(c.base, "#ffffff", 0.55),
+      "--lg-accent": c.accent,
+      "--lg-track": dark ? "rgba(255,255,255,.16)" : "rgba(25,46,91,.17)",
+      "--lg-btn": c.accent,
+      "--lg-copy": dark ? "#06121c" : "#ffffff",
+      "--lg-pane": "rgba(" + baseRgb + "," + (dark ? ".40" : ".46") + ")",
     };
   }
 
@@ -150,7 +169,25 @@
     if (!isGlass()) return;
     const vars = glassVars(getGlassColors());
     const root = document.documentElement;
-    Object.keys(vars).forEach(k => { root.style.setProperty(k, vars[k]); glassVarKeys.push(k); });
+    const body = document.body;
+    Object.keys(vars).forEach(k => {
+      root.style.setProperty(k, vars[k]);
+      glassVarKeys.push({ el: root, k });
+      // 关键：--lg-* 必须同时写到 body。glass.css 把这套令牌定义在 .lg-root
+      // （就是 body）上，CSS 变量是「就近定义优先」—— 只写 html 的话，
+      // body 上的 glass.css 默认值会把用户配色整个遮蔽掉（0.46.0 踩过的坑）。
+      if (k.indexOf("--lg-") === 0 && body) {
+        body.style.setProperty(k, vars[k]);
+        glassVarKeys.push({ el: body, k });
+      }
+    });
+    try {
+      // LBX：body 的 data-theme 决定 glass.css 亮/暗默认值；场景重画接上新配色
+      if (body) {
+        body.dataset.theme = lum(getGlassColors().base) < 0.5 ? "dark" : "light";
+      }
+      if (window.VCIX_SCENE && VCIX_SCENE.el) VCIX_SCENE.redraw();
+    } catch (e) {}
   }
 
   // ============================================================
@@ -160,6 +197,7 @@
     const s = SKINS[name];
     const root = document.documentElement;
     if (!s) {                                   // 回到经典：恢复用户上次用的主题
+      stopGlass();                              // 先拆 LBX（销毁镜头/场景/标记），再清令牌
       root.removeAttribute("data-skin");
       clearGlassVars();
       if (typeof applyTheme === "function") applyTheme(typeof getTheme === "function" ? getTheme() : "dark-blue");
@@ -171,6 +209,7 @@
     root.setAttribute("data-skin", name);
     try { if (typeof cm !== "undefined" && cm && cm.setOption) cm.setOption("theme", s.cmTheme); } catch (e) {}
     applyGlassColors();                         // 必须放在 applyTheme 之后
+    startGlass();                               // LBX：打标 + 挂载 + 极光场景（幂等）
     try {
       document.querySelectorAll("iframe").forEach(f => {
         try {
@@ -189,6 +228,118 @@
     } catch (e) {}
     applySkin(name);
   }
+
+  // ============================================================
+  // LBX 标准挂载（0.46.0，lbx-liquid-glass skill）
+  //   · 给静态面打 data-glass（材质由 glass.css/桥接层提供，CSS 即生效）
+  //   · #topbar 额外打 data-lens → Ultra 档真折射（采样 #lgScene 极光画布）
+  //   · glass.js 负责弹簧按压、触点高光、档位检测（auto → Ultra/Standard/Lite）
+  //   · 挂载/销毁必须与风格切换配对（skill 的 SPA 纪律）
+  // ============================================================
+  const GLASS_SURFACES = [
+    "#topbar", "#envBanner", "#updateBanner", ".mod",
+    "#settingsBox", "#appModalBox", "#chatListBox", "#newProjBox", "#attachBox",
+    "#pluginInstallBox", "#accountBox", "#themePalette", "#appSelectMenu", "#colorWheel",
+    "#modMenu", "#fileMenu", "#skillsPanel", "#mcpPanel", "#fileCtxMenu",
+    "#cachePanel", "#sendModeMenu", "#setStickyBar", "#tipBubble", "#chatJump"
+  ];
+  /* 只列静态存在的按钮：glass.js 只在挂载时绑定一次，晚于挂载出现的按钮
+     （如 #tpApply，主题弹窗打开时才生成）不打标 —— 它们走普通按钮样式，无回归。 */
+  const GLASS_BUTTONS = [
+    "#topbar button", "#btnSend", "#cwOk", "#btnSaveSettings", "#btnPmInstall"
+  ];
+  let lgUI = null;
+  let lgObserver = null;
+  let lgHealTimer = 0;
+
+  function tagGlassDom() {
+    const body = document.body;
+    if (!body) return;
+    body.classList.add("lg-root");
+    body.dataset.theme = lum(getGlassColors().base) < 0.5 ? "dark" : "light";
+    try {
+      document.querySelectorAll(GLASS_SURFACES.concat(GLASS_BUTTONS).join(","))
+        .forEach(n => n.setAttribute("data-glass", ""));
+    } catch (e) {}
+    const topbar = document.getElementById("topbar");
+    if (topbar) {
+      topbar.setAttribute("data-lens", "12");       // 折射边宽（skill 表中按钮为 12）
+      topbar.setAttribute("data-strength", "0.65"); // 位移强度：演示值 1.7 太夸张，产品收敛
+    }
+  }
+
+  function untagGlassDom() {
+    const body = document.body;
+    if (body) { body.classList.remove("lg-root"); delete body.dataset.theme; }
+    try {
+      document.querySelectorAll("[data-glass],[data-lens]").forEach(n => {
+        n.removeAttribute("data-glass");
+        n.removeAttribute("data-lens");
+        n.removeAttribute("data-strength");
+      });
+    } catch (e) {}
+  }
+
+  /* 动态面（#accountBox、#fileCtxMenu、主题弹窗内容…）由 app.js 运行时生成：
+     观察 DOM 补打标记 —— 材质是纯 CSS（属性选择器），补标即生效，无需重新挂载。 */
+  function startGlassObserver() {
+    if (lgObserver || !document.body) return;
+    let t = 0;
+    lgObserver = new MutationObserver(() => {
+      clearTimeout(t);
+      t = setTimeout(() => { if (isGlass()) { try { tagGlassDom(); } catch (e) {} } }, 400);
+    });
+    lgObserver.observe(document.body, { childList: true, subtree: true });
+  }
+  function stopGlassObserver() {
+    if (lgObserver) { try { lgObserver.disconnect(); } catch (e) {} lgObserver = null; }
+  }
+
+  function syncRangeFill(input) {
+    try {
+      const min = Number(input.min || 0), max = Number(input.max || 100), v = Number(input.value);
+      const p = max > min ? ((v - min) / (max - min)) * 100 : 50; // 零长度范围按 50% 兜底
+      input.style.setProperty("--fill", p.toFixed(1) + "%");
+    } catch (e) {}
+  }
+
+  function startGlass() {
+    try {
+      tagGlassDom();
+      const scene = window.VCIX_SCENE ? VCIX_SCENE.ensure() : null;
+      if (window.VCIX_SCENE) VCIX_SCENE.start();
+      if (window.LBXGlass && !lgUI && document.body) {
+        lgUI = LBXGlass.mount(document.body, {
+          source: scene || undefined,
+          mode: "auto", amount: 42, blur: 3, dispersion: true,
+          onMode: function (m) {
+            if (window.console) console.log("[skin] 玻璃渲染档位：" + m);
+          }
+        });
+        window.__vcixGlassUI = lgUI;
+      }
+      document.querySelectorAll('input[type="range"]').forEach(syncRangeFill);
+      startGlassObserver();
+      // 首绘兜底：加载期 rAF 可能被浏览器节流（实测 IAB 里透镜会先停在
+      // 300×150 默认画布约 2s），300ms 后强制带版本号失效一次，确保镜头立刻出图
+      clearTimeout(lgHealTimer);
+      lgHealTimer = setTimeout(() => { if (lgUI) { try { lgUI.invalidate(true); } catch (e) {} } }, 300);
+    } catch (e) { console.error("[skin] LBX 玻璃挂载失败", e); }
+  }
+
+  function stopGlass() {
+    clearTimeout(lgHealTimer);
+    stopGlassObserver();
+    if (lgUI) { try { lgUI.destroy(); } catch (e) {} lgUI = null; delete window.__vcixGlassUI; }
+    if (window.VCIX_SCENE) { try { VCIX_SCENE.destroy(); } catch (e) {} }
+    untagGlassDom();
+  }
+
+  // 玻璃档位下 range 的进度条填充（glass.css 用 --fill 画已滑过的一段）
+  document.addEventListener("input", function (e) {
+    const t = e.target;
+    if (t && t.type === "range") syncRangeFill(t);
+  }, true);
 
   // ============================================================
   // 注入到 🎨 弹窗：顶部风格开关 + 当前风格的配色区
@@ -217,11 +368,15 @@
       '<button class="cwChip gcChip" data-gc="' + f.key + '" title="点开取色圆盘" ' +
       'style="background:' + c[f.key] + '"></button></div>').join("");
     const dark = lum(c.base) < 0.5;
+    const tier = (window.__vcixGlassUI && window.__vcixGlassUI.quality)
+      ? "当前渲染档位：" + String(window.__vcixGlassUI.quality).toUpperCase() +
+        "（顶栏真折射 · 其余标准模糊）"
+      : "渲染档位检测中…";
     return '<div class="tpDivider"></div>' +
       '<div class="tpTitle">液态玻璃配色（点色块开取色圆盘）</div>' +
       '<div class="gcGrid">' + chips + '</div>' +
       '<div class="skinHint">文字颜色会随「玻璃底色」明暗自动切换（现在：' +
-        (dark ? "浅色文字" : "深色文字") + '）。</div>' +
+        (dark ? "浅色文字" : "深色文字") + '）。' + tier + '</div>' +
       '<div class="tpBtns"><button id="gcReset">恢复默认玻璃配色</button></div>';
   }
 
@@ -342,6 +497,13 @@
   // ============================================================
   const bootSkin = getSkin();
   if (bootSkin) document.documentElement.setAttribute("data-skin", bootSkin);
+  if (bootSkin === "liquid") {
+    // 解析期预启动（本脚本在 body 末尾、app.js 之前）：首帧就带上材质、
+    // 打好标记并挂上 LBX —— 否则要等 load+500ms，会看到半秒无玻璃的闪变。
+    // 此时 mixHex/luminanceOf 还没加载（app.js），glassVars 用内置兜底值；
+    // init() 里会用真实工具函数重新推导一遍。
+    try { applyGlassColors(); startGlass(); } catch (e) { console.error("[skin] 玻璃预启动失败", e); }
+  }
 
   function init(tries) {
     tries = tries || 0;

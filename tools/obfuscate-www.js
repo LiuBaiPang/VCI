@@ -24,7 +24,8 @@ const SRC = path.join(__dirname, "../proj/app/src/main/assets/www");
 const OUT = path.join(__dirname, "../proj/app/src/release/assets/www");
 
 // 只混淆自研核心 JS；index.html / css / 第三方库不值得也不动
-const TARGETS = ["app.js", "pick-overlay.js", "capabilities-doc.js", "pc-shim.js", "ai-mcp.js", "ai-skills.js", "ai-account.js", "ai-models.js", "vcix-skin.js", "env-guard.js"];
+// 0.46.0：+glass.js（LBX 液态玻璃标准核心）、+vcix-glass-scene.js（极光场景）
+const TARGETS = ["app.js", "pick-overlay.js", "capabilities-doc.js", "pc-shim.js", "ai-mcp.js", "ai-skills.js", "ai-account.js", "ai-models.js", "vcix-skin.js", "env-guard.js", "glass.js", "vcix-glass-scene.js"];
 
 const OPTIONS = {
   compact: true,

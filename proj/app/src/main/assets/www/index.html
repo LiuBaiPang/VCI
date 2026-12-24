@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="vendor/codemirror/theme/dracula.min.css">
 <link rel="stylesheet" href="vendor/codemirror/theme/neo.min.css">
 <link rel="stylesheet" href="style.css">
+<!-- LBX 液态玻璃标准（lbx-liquid-glass skill）：材质与控件核心。在 style.css 之后，vcix-skins 之前 -->
+<link rel="stylesheet" href="glass.css">
 <!-- 界面风格：液态玻璃。必须排在 style.css 之后 —— 同为 :root 级属性选择器，靠顺序决定优先级 -->
 <link rel="stylesheet" href="vcix-skins.css">
 </head>
@@ -495,6 +497,8 @@
 <script src="ai-account.js"></script><!-- v0.21 新增：账号登录与中转站接入（能力分类：AI 扩展） -->
 <script src="ai-models.js"></script><!-- v0.23.5 新增：厂商预设 + 实时拉取可用模型（能力分类：AI 扩展） -->
 <script src="env-guard.js"></script><!-- v0.22 新增：终端环境防误删 + 已装包备份恢复（能力分类：系统安全） -->
+<script src="glass.js"></script><!-- LBX 液态玻璃标准：WebGL2 透镜 + CSS 降级 + 弹簧按压/随动高光 -->
+<script src="vcix-glass-scene.js"></script><!-- 极光 canvas 场景：Ultra 档的采样源 -->
 <script src="vcix-skin.js"></script><!-- 0.24 新增：界面风格引擎（经典 / 液态玻璃，各自可调色）。须在 app.js 之前：首次绘制前挂 data-skin，防闪色 -->
 <script src="app.js"></script>
 </body>
