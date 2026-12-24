@@ -17,6 +17,14 @@
 - 版本：`versionName 0.45.1 → 0.46.0`、`versionCode 106 → 107`（同步补齐 `README.md` 版本号与门禁多布局兼容）。
 - 验证：MuMu Android 15（API 35 · Adreno 640 WebGL2）+ `android` CLI + CDP 全链路实测通过（Ultra 真折射 / 13 钮悬停光斑裁剪 / Standard & Lite 降级 / `prefers-reduced-motion` / 经典↔玻璃零残留往返）；
   `node tools/verify.mjs --build` 全量 **35/35 通过**（混淆 12/12、单测 83 → **87 通过**、release/debug 双包归档各 **18/18** 断言通过）。
+- **产物归档**：
+  - `apk产出/VCI工作台-v0.46.0-液态玻璃标准-release.apk`（33,205,742 字节，SHA-256 `33a971088ea230596813cc644e6e425632e8a87f039d7fbcf4a8690198bf555c`）
+  - `apk产出/VCI工作台-v0.46.0-液态玻璃标准-debug.apk`（36,549,592 字节，SHA-256 `bc92cf04c452be4a58846e9cbcde42303ee5c3ecb29cbee271aa4df4f1c062c3`）
+- **已提交并发布**：
+  - 提交 `b4b459a`（补齐 `README.md` 版本号、实机光效调优、12 个混淆资产、新增液态玻璃单测与门禁脚本多布局支持），已推送 `origin/main`。
+  - Release：[VCI 工作台 v0.46.0 · 液态玻璃标准与光效调优](https://github.com/LiuBaiPang/VCI/releases/tag/v0.46.0)
+  - 附件：`VCI-Workbench-v0.46.0-release.apk`（33,205,742 字节，versionCode 107）。
+  - tag `v0.46.0` 指向 `b4b459a`。
 - 备注：本条目此前误写过"9 个未推送版本一并补齐"——实际 0.32.1–0.45.1 当时已由另一克隆推到远端，
   只是本机 `VCI-GLASS` 克隆停在 12-08 造成“未推送”错觉；拉取远端后按净差异提交，本轮一并同步本机 `VCI` 与 `VCI-GLASS` 双克隆。
 
