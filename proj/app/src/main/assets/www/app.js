@@ -3068,8 +3068,6 @@ function getApiConfig() {
     reqTimeout: parseInt(localStorage.getItem("vci.reqTimeout") || "600", 10),
     // 当前模型是否为多模态视觉模型（决定图片能否被"看到"；可用设置页「测试视觉能力」自检）
     vision: localStorage.getItem("vci.vision") === "true",
-    // 思考模式（0.46.2）：auto = MiMo 关闭（实测唯一零乱码配置）/ off / on
-    thinkMode: localStorage.getItem("vci.thinkMode") || "auto",
   };
 }
 
@@ -3092,7 +3090,6 @@ function readCfgForm() {
     maxRounds: $("cfgMaxRounds").value.trim(),
     reqTimeout: $("cfgReqTimeout").value.trim(),
     vision: $("cfgVision") && $("cfgVision").checked ? "true" : "false",
-    thinkMode: $("cfgThinkMode") ? ($("cfgThinkMode").value || "auto") : "auto",
   };
 }
 
@@ -3113,7 +3110,6 @@ function applyCfgSlot(c) {
   $("cfgMaxRounds").value = c.maxRounds || "";
   $("cfgReqTimeout").value = c.reqTimeout || "";
   if ($("cfgVision")) $("cfgVision").checked = c.vision === "true";
-  if ($("cfgThinkMode")) { $("cfgThinkMode").value = c.thinkMode || "auto"; if ($("cfgThinkMode").__rebuild) $("cfgThinkMode").__rebuild(); }
 }
 
 function refreshCfgSlotSelect() {
@@ -3145,170 +3141,32 @@ function saveLiveCfgFromForm() {
   if (f.maxRounds) localStorage.setItem("vci.maxRounds", f.maxRounds); else localStorage.removeItem("vci.maxRounds");
   if (f.reqTimeout) localStorage.setItem("vci.reqTimeout", f.reqTimeout); else localStorage.removeItem("vci.reqTimeout");
   localStorage.setItem("vci.vision", f.vision === "true" ? "true" : "false");
-  localStorage.setItem("vci.thinkMode", f.thinkMode || "auto");
   updateCtxMeter(); // 预算变了，🧠 指示立即重算
 }
 
-// ---------- 0.46.2：模型输出清污 / 推理模型 / 乱码自愈（mimo 乱码根治） ----------
-//
-// 根因（用真实 mimo-v2.6-flash 接口 + 18 个真实工具做多轮对照实测得出）：
-//   · mimo 在多轮工具调用里会**间歇性**吐乱码：思维链词沙拉（".js.js.js"、"static static —— needs needs"）、
-//     正文乱码、工具调用格式漏进正文（<tool_call>…）、偶发空回复。每个回合约一成几的概率，
-//     与历史怎么回传（原样 / 剥掉 / 改写进正文）无关 —— 是上游模型的不稳定，客户端无法根治。
-//   · 关思考（thinking:disabled）**更糟**：同一任务 16 次只有 3 次跑完，14 次回合被判乱码；
-//     开思考（默认）16/16 跑完。所以默认不碰思考开关。
-//   · 真正有效的是「检测 → 丢弃 → 重试」：坏回合不进历史、不展示，重试即可（实测开思考 + 自愈
-//     16/16 完成、历史零乱码）。旧版的灾难在于：乱码被当正常回合存进历史并回传，越聊越崩。
-/** 网关没做 skip_special_tokens 时，模型特殊 token 会原样漏进正文（<|end|>、<thinking> 之类） */
-function stripSpecialTokens(s) {
-  return String(s)
-    .replace(/<\|[^|]{0,80}\|>/g, "")                       // DeepSeek/Qwen 系 <|start|> <|end|> 等
-    .replace(/<\/?(?:think|thinking|thought|reasoning|cot)(?:\s[^>]{0,40})?>/gi, ""); // <thinking> 类标签残片
-}
-
-/** 乱码哨兵（token 层）：清污后仍带这些特征 → 大概率是 token 沙拉 */
-function looksTokenSalad(s) {
-  // 末两项：工具调用格式漏进正文（<tool_call>…、<function=…>）—— 真接口在关思考时也复现过
-  return /<\/>|<\||�{2,}|--\d+;;|<tool_call>|<function=|<parameter=/.test(String(s || ""));
-}
-
-/**
- * 推理模型判定：这类模型的 temperature 会被 API 直接拒（400）或干扰思考链采样。
- * 保守名单：*-chat 对话变体（gpt-5-chat、deepseek-chat）照发温度。
- */
-function isReasoningModel(model) {
-  const m = String(model || "").toLowerCase();
-  if (/chat/.test(m)) return false;
-  return /mimo|reasoner|qwq|thinking|deepseek-r1|-r1\b|^r1\b|\bo[1-4]\b|gpt-5/.test(m);
-}
-
-/** 请求体支持 thinking:{type:"enabled"|"disabled"} 开关的模型（目前：小米 MiMo） */
-function supportsThinkingToggle(model) {
-  return /mimo/i.test(String(model || ""));
-}
-
-/** 思考开启时，多轮工具调用里要把 reasoning_content 原样回传的模型（官方要求） */
-function needsReasoningEcho(model) {
-  return /mimo|minimax/i.test(String(model || ""));
-}
-
-/**
- * 本次请求的思考模式：
- *   "off"     → 请求体带 thinking:{type:"disabled"}
- *   "on"      → 请求体带 thinking:{type:"enabled"}
- *   "default" → 不带该字段（模型不支持开关，或沿用服务端默认 —— MiMo 默认就是开思考）
- * 设置页「思考模式」= auto 时沿用默认；opts.noThink 仅用于自愈的最后一次重试（换个模式再试）。
- */
-function resolveThinking(cfg, opts) {
-  if (!supportsThinkingToggle(cfg && cfg.model)) return "default";
-  if (opts && opts.noThink) return "off";
-  const m = (cfg && cfg.thinkMode) || "auto";
-  if (m === "on") return "on";
-  if (m === "off") return "off";
-  return "default";
-}
-/**
- * 思维链/正文乱码检测（用真实 mimo 乱码样本 + 92 条正常输出校准：真乱码 5/5 命中，正常 0 误报）。
- * 按 token（英文词 / 单个汉字 / 数字 / 标点串）统计：
- *   ① 同一 token 连续出现 ≥ run 次（"= = = = ="、"static static static static static"）
- *   ② 某个非虚词 token 占比 > top
- *   ③ 40 个 token 的滑窗里去重率 < win（真乱码 0.38~0.42；正常思维链最低 0.53）
- */
-function saladCore(text, run, top, win) {
-  const toks = String(text || "").match(/[A-Za-z]+|[\u4e00-\u9fff]|[0-9]+|[^\sA-Za-z0-9\u4e00-\u9fff]+/g) || [];
-  const n = toks.length;
-  if (n < 24) return false;
-  const low = toks.map(t => t.toLowerCase());
-  let r = 1, maxRun = 1;
-  for (let i = 1; i < n; i++) { r = low[i] === low[i - 1] ? r + 1 : 1; if (r > maxRun) maxRun = r; }
-  if (maxRun >= run) return true;
-  const freq = new Map();
-  for (const t of low) freq.set(t, (freq.get(t) || 0) + 1);
-  const SAFE = new Set([",", ".", "，", "。", "的", "the", "a", "to", "是", "了", "in", "of", "and", ":", "：", "(", ")", "`", "/", "_", "-", "、"]);
-  let mx = 0;
-  for (const [t, c] of freq) if (!SAFE.has(t) && c > mx) mx = c;
-  if (n >= 40 && mx / n > top) return true;
-  for (let st = 0; st + 40 <= n; st += 20) {
-    const w = low.slice(st, st + 40);
-    if (new Set(w).size / w.length < win) return true;
-  }
-  return false;
-}
-function reasoningSalad(text) { return saladCore(text, 5, 0.22, 0.46); }
-/** 正文的判定更宽松：先去掉表格行/代码块/分隔线（它们合法地重复），阈值也放宽 */
-function contentSalad(text) {
-  let s = String(text || "");
-  s = s.replace(/```[\s\S]*?```/g, " ").replace(/^\s*\|.*$/gm, " ").replace(/^\s*[-=*_\s:|]{3,}\s*$/gm, " ");
-  // 行内代码 / 文件路径 / URL 合法地反复出现同一前缀（/sdcard/VCodingProjects/demo/…），先摘掉再统计
-  s = s.replace(/`[^`\n]*`/g, " ").replace(/https?:\/\/\S+/g, " ").replace(/(?:[A-Za-z]:)?[\/\\][\w.\-\/\\]{3,}/g, " ");
-  return saladCore(s, 6, 0.10, 0.44); // 真乱码正文 minw 0.40/top 0.175；正常正文（去表格后）minw ≥0.53/top ≤0.034
-}
-
-/**
- * 一个回合是否「坏」，返回原因（空串 = 正常）。坏回合不进历史、不展示，直接丢弃重试。
- *   · 没有工具调用也没有正文 —— 模型只吐了思考（或啥也没吐）
- *   · 正文乱码
- *   · 思维链乱码（模型状态已崩，同回合的工具调用也不可信）
- */
-function badLlmTurnReason(msg) {
-  if (!msg) return "空响应";
-  const hasTools = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
-  const text = typeof msg.content === "string" ? msg.content : "";
-  if (!hasTools && !text.trim()) return "没有正文";
-  if (text && (looksTokenSalad(text) || contentSalad(text))) return "正文乱码";
-  if (msg.reasoning_content && reasoningSalad(msg.reasoning_content)) return "思维链乱码";
-  return "";
-}
-
-/**
- * 出站消息整形（只读，不改历史存档）：
- *   · 旧版本遗留的「🧠 思维链输出」伪正文 → 清空（那是把思维链改写成正文的老 bug 留下的脏数据）
- *   · reasoning_content 只在 opts.echo 且不是乱码时回传，否则整个字段去掉
- *   · 没有工具调用又没有正文的 assistant 消息 → 补中性占位（严格网关会拒空 content）
- */
-function toWireMessages(messages, opts) {
-  const echo = !!(opts && opts.echo);
-  return (messages || []).map(m => {
-    if (!m || m.role !== "assistant") return m;
-    const c = Object.assign({}, m);
-    if (typeof c.content === "string" && c.content) {
-      c.content = stripSpecialTokens(c.content);
-      if (/^🧠\s*思维链输出/.test(c.content)) c.content = "";
-    }
-    const rc = typeof c.reasoning_content === "string" ? c.reasoning_content : "";
-    if (!(echo && rc && !reasoningSalad(rc))) delete c.reasoning_content;
-    const hasTools = Array.isArray(c.tool_calls) && c.tool_calls.length > 0;
-    if (!hasTools && !(typeof c.content === "string" && c.content.trim())) c.content = "（上一轮模型只输出了思考，没有正文）";
-    return c;
-  });
-}
-
 // 四形态响应归一化（W2：MNN 等本地服务返回形状不一，导致气泡永远停在「思考中…」）
-// 形态1 标准 chat：choices[0].message（思维链模型 content 可能为空，思维链在 reasoning_content）
+// 形态1 标准 chat：choices[0].message（思维链模型 content 可能为空、正文在 reasoning_content）
 // 形态2 completion：choices[0].text
 // 形态3 delta：choices[0].delta（部分服务非流式也回 delta）
 // 形态4 顶层直出：data.content / data.response / data.text（Ollama / MNN 自定义）
-// 注意（0.46.2）：**绝不**把 reasoning_content 改写成 content —— 旧版那样做会让思维链冒充正文进历史。
 function normalizeLlmMessage(data) {
   const c0 = data && data.choices && data.choices[0];
   if (c0 && c0.message) {
     const m = c0.message;
     if (Array.isArray(m.content)) m.content = m.content.map(p => (p && p.text) || "").join(""); // 多模态 content block
-    if (typeof m.reasoning_content === "string") m.reasoning_content = stripSpecialTokens(m.reasoning_content);
-    if (m.content == null) m.content = "";
-    if (typeof m.content !== "string") m.content = String(m.content);
-    m.content = stripSpecialTokens(m.content);
+    if ((!m.content || !String(m.content).trim()) && m.reasoning_content) {
+      m.content = "🧠 思维链输出：\n" + m.reasoning_content; // 思维链模型把正文吐在 reasoning_content
+    }
+    if (m.content != null && typeof m.content !== "string") m.content = String(m.content);
     return m;
   }
-  if (c0 && typeof c0.text === "string") return { role: "assistant", content: stripSpecialTokens(c0.text) };
+  if (c0 && typeof c0.text === "string") return { role: "assistant", content: c0.text };
   if (c0 && c0.delta) {
     const d = c0.delta;
-    const o = { role: "assistant", content: stripSpecialTokens(d.content || ""), tool_calls: d.tool_calls };
-    if (typeof d.reasoning_content === "string") o.reasoning_content = stripSpecialTokens(d.reasoning_content);
-    return o;
+    return { role: "assistant", content: d.content || d.reasoning_content || "", tool_calls: d.tool_calls };
   }
   const top = data && (data.content !== undefined ? data.content : (data.response !== undefined ? data.response : data.text));
-  if (typeof top === "string") return { role: "assistant", content: stripSpecialTokens(top) };
+  if (typeof top === "string") return { role: "assistant", content: top };
   throw new Error("API 返回格式无法识别（既不是 message/text/delta 也不是顶层文本）: " + JSON.stringify(data).slice(0, 300));
 }
 
@@ -3347,23 +3205,12 @@ async function callLLM(messages, opts) {
     throw new Error("请先在右上角 ⚙ 设置 API 地址、Key 和模型");
   }
   const url = cfg.baseUrl.replace(/\/+$/, "") + "/chat/completions";
-  // 思考模式（0.46.2）：默认沿用服务端；思考开着时（含默认）MiMo 要求多轮里回传 reasoning_content
-  const think = resolveThinking(cfg, opts);
-  const echo = needsReasoningEcho(cfg.model) && think !== "off";
   const payload = {
     model: cfg.model,
-    messages: toWireMessages(messages, { echo }),
+    messages,
+    temperature: isNaN(cfg.temperature) ? 0.3 : cfg.temperature,
     stream: false, // W2：显式非流式——MNN 等本地服务对流式/缺省支持不稳，导致有输出但界面收不到
   };
-  // 推理模型（mimo 思考开 / reasoner / gpt-5 …）不吃 temperature —— 要么被 API 直接拒（400），
-  // 要么被服务端锁死；普通模型、以及关了思考的 MiMo 照发原值。
-  // 调用方可用 { noTemp: true } 强制去掉（400 降级重试用）。
-  if (!(opts && opts.noTemp) && (!isReasoningModel(cfg.model) || think === "off")) {
-    payload.temperature = isNaN(cfg.temperature) ? 0.3 : cfg.temperature;
-  }
-  if (think !== "default" && !(opts && opts.noThinkField)) {
-    payload.thinking = { type: think === "off" ? "disabled" : "enabled" };
-  }
   // 部分视觉模型/网关不接受 function calling，或与多模态 content 组合会 400；
   // 这种情况由调用方传 { noTools: true } 重试一次（见 agentLoop 的 400 分支）
   if (!(opts && opts.noTools)) payload.tools = AGENT_TOOLS;
@@ -3402,10 +3249,7 @@ async function callLLM(messages, opts) {
     }
     if (res.status !== 200) throw new Error("API 错误 (HTTP " + res.status + "): " + (data.error?.message || res.body.slice(0, 300)));
     recordCacheUsage(data && data.usage, cfg.model); // 统计提示缓存命中（接口没回 usage 就自动跳过）
-    const out = normalizeLlmMessage(data);
-    // 不可枚举：随消息走但不进存档 JSON（自愈要用 finish_reason 判断是不是被 max_tokens 截断）
-    try { Object.defineProperty(out, "_meta", { value: { finish: data && data.choices && data.choices[0] && data.choices[0].finish_reason, think, model: cfg.model }, enumerable: false, configurable: true }); } catch (e) {}
-    return out;
+    return normalizeLlmMessage(data);
   }
 
   // 重试用尽：把最后一次的分类信息带进错误，便于区分"额度/限流"和"网络"
@@ -3971,8 +3815,6 @@ async function agentLoop(userText, images) {
   try {
     let retried400 = false;
     let retriedNoTools = false;
-    let retriedNoTemp = false; // 采样参数 400 降级（去 temperature 重试）
-    let retriedNoThinkField = false; // 网关不认 thinking 字段 400 降级（0.46.2）
     // 轮数上限可控（设置页「单任务轮数上限」，默认 40）：到限不硬停，弹窗询问续跑
     const cfgRounds = getApiConfig().maxRounds;
     const roundLimit = (cfgRounds > 0 && !isNaN(cfgRounds)) ? cfgRounds : 40;
@@ -4009,19 +3851,10 @@ async function agentLoop(userText, images) {
         msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()]);
       } catch (e) {
         // 协议性 400 自愈重试（各一次）：
-        //  0) 接口不接受采样参数（temperature/top_p…，推理模型常见）→ 去掉温度重试
         //  1) tool_calls 配对残缺 → 深度清理历史重试
         //  2) 接口不接受 tools（尤其视觉模型 + 多模态组合）→ 去掉工具参数重试
         const em = String((e && e.message) || "");
-        if (!retriedNoThinkField && /thinking|enable_thinking/i.test(em)) {
-          retriedNoThinkField = true;
-          addMsg("assistant", "ℹ️ 该接口不认 thinking 字段，已自动去掉重试一次。");
-          msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()], { noThinkField: true });
-        } else if (!retriedNoTemp && /temperature|top_p|logit_bias|penalt/i.test(em)) {
-          retriedNoTemp = true;
-          addMsg("assistant", "ℹ️ 该接口不接受采样参数（temperature/top_p），已自动去掉重试一次。");
-          msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()], { noTemp: true });
-        } else if (!retried400 && /tool_call/i.test(em)) {
+        if (!retried400 && /tool_call/i.test(em)) {
           retried400 = true;
           hardSanitizeHistory();
           msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()]);
@@ -4034,37 +3867,6 @@ async function agentLoop(userText, images) {
         }
       } finally {
         clearInterval(hbTimer);
-      }
-
-      // ── 乱码 / 空回合自愈（0.46.2）──
-      // mimo 等推理模型会间歇性吐出思维链乱码或空回复。坏回合**不进历史、不展示**，
-      // 直接丢弃重试：第 1 次原设置重新采样，第 2 次对支持开关的模型换思考模式。
-      let badWhy = badLlmTurnReason(msg);
-      let healN = 0;
-      while (badWhy && healN < 2 && !State.agentAbort && !(msg && msg._meta && msg._meta.finish === "length")) {
-        healN++;
-        warnCtx("llm.bad_turn", badWhy + " | " + String((msg && (msg.reasoning_content || msg.content)) || "").slice(0, 200));
-        try { toast("模型输出异常（" + badWhy + "），已丢弃并自动重试 " + healN + "/2"); } catch (e) {}
-        try { thinking.textContent = "思考中… 输出异常，自动重试 " + healN + "/2"; } catch (e) {}
-        // 第 1 次重试沿用原设置（乱码是间歇性的，重新采样通常就好）；第 2 次才换思考模式再试
-        const healOpts = (healN >= 2 && supportsThinkingToggle(getApiConfig().model)) ? { noThink: true } : {};
-        msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()], healOpts);
-        badWhy = badLlmTurnReason(msg);
-      }
-      if (badWhy === "思维链乱码") {
-        delete msg.reasoning_content; // 正文/工具调用可用：留下，但乱码思维链绝不进历史
-        badWhy = "";
-      }
-      if (badWhy) {
-        // 连续坏回合：丢弃，不污染历史，给出明确指引
-        log.appendChild(thinkingMsg);
-        const trunc = msg && msg._meta && msg._meta.finish === "length";
-        thinking.dataset.raw = "";
-        thinking.innerHTML = mdRender(trunc
-          ? "⚠️ **模型输出被 max_tokens 截断，没有产出正文。** 请在设置里调大「最大输出 tokens」或留空。"
-          : "⚠️ **模型连续 " + (healN + 1) + " 次返回异常输出（" + badWhy + "），本轮已丢弃，对话历史没有被污染。**\n\n" +
-            "可以直接再发一次；若总是如此，可到 ⚙ 设置 → 参数与审批 →「思考模式」切换开/关试试，或换个模型。");
-        break;
       }
 
       State.chatHistory.push(msg);
@@ -4811,13 +4613,6 @@ function sanitizeHistory() {
   }
   State.chatHistory = cleaned;
 
-  // ---- 旧脏数据迁移（0.46.2）----
-  // 0.46.0 及以前把思维链改写成「🧠 思维链输出：…」伪正文存进历史；这里把它清空
-  // （出站时 toWireMessages 会补中性占位）。reasoning_content 字段原样保留，是否回传由 callLLM 决定。
-  State.chatHistory.forEach(m => {
-    if (m && m.role === "assistant" && typeof m.content === "string" && /^🧠\s*思维链输出/.test(m.content)) m.content = "";
-  });
-
   // ---- 正向补全：缺失的 tool 响应补占位 ----
   const seen = new Set();
   for (const m of State.chatHistory) {
@@ -5232,7 +5027,6 @@ function initSettings() {
   $("cfgApiKey").value = cfg.apiKey;
   $("cfgModel").value = cfg.model;
   if ($("cfgVision")) $("cfgVision").checked = cfg.vision === true;
-  if ($("cfgThinkMode")) $("cfgThinkMode").value = cfg.thinkMode || "auto";
   // v0.20 新增：AI 工具调用审批档位（默认 auto=不打断，保持旧行为）
   if ($("cfgToolApproval")) {
     $("cfgToolApproval").value = localStorage.getItem("vci.toolApproval") || "auto";
@@ -7382,7 +7176,7 @@ function bindEvents() {
   };
 
   // ---- 三个原生 select 换成自绘下拉（原生 select 仅作数据源，视觉隐藏） ----
-  ["projectSelect", "cfgSavedSelect", "presetSelect", "cfgToolApproval", "cfgThinkMode"].forEach(id => {
+  ["projectSelect", "cfgSavedSelect", "presetSelect", "cfgToolApproval"].forEach(id => {
     try { enhanceSelect($(id)); } catch (e) {}
   });
 

@@ -387,14 +387,6 @@
             <option value="each">每次工具调用都确认</option>
           </select>
         </div>
-        <div class="setRow" data-kw="思考 推理 thinking mimo 思维链 乱码 深度思考">
-          <label>思考模式（推理模型） <button type="button" class="qBtn" data-tip="思考模式：让模型先在心里推演再作答。小米 MiMo 在多轮工具调用里会间歇性吐出乱码或空回复（上游不稳，实测每回合约一成几），VCI 会自动检测、丢弃并重试，乱码不会进入对话历史。生活化例子：像请助理先打草稿再交稿，偶尔草稿糊了就让他重打一份，不会把糊的草稿归档。自动 = 沿用模型默认（实测最稳）；关闭/开启 = 强制指定（实测关闭反而更容易出错，仅在你想省 token 时使用）。">?</button></label>
-          <select id="cfgThinkMode">
-            <option value="auto">自动（推荐：沿用模型默认，乱码自动重试）</option>
-            <option value="off">关闭思考</option>
-            <option value="on">开启思考</option>
-          </select>
-        </div>
       </section>
 
       <section class="setSec hidden" data-sec="term">

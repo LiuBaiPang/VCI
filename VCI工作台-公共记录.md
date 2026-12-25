@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-26 · 0.46.3：恢复至 v0.46.0 老版 Agent 对话与回复状态（versionCode 110）
+
+- **来源**：用户实测 0.46.2 仍输出乱码，指示对照老版本无乱码代码，先将 Agent 对话与模型回复链路恢复至老版本状态，其余功能保持不动。
+- **版本**：`versionName 0.46.2 → 0.46.3`、`versionCode 109 → 110`（C 段 +1，支持覆盖安装 0.46.2）。
+- **改动**：将 `app.js`、`index.html`、`JsBridge.kt`、`llm-retry.test.mjs` 精确恢复至 `v0.46.0`（`b4b459a`，该版本的 `normalizeLlmMessage`、`callLLM` 请求体、`sanitizeHistory` 与 `v0.45.1` 及 `v0.19.9` 一致），移除 `0.46.1`/`0.46.2` 新增的 mimo 清洗/自愈/思考模式代码与 `mimo-sanitize.test.mjs`；0.46.0 液态玻璃、0.45.x 引导开关与更新等其余改动完全保留。
+- **状态**：已完成本地构建、双包归档与门禁校验（待用户确认是否推送 Git 并发布 Release）。
+
+---
+
 ## 2026-12-25 · 0.46.2 正式发布（修 mimo 乱码自愈）
 
 - Release：[VCI 工作台 v0.46.2 · 修 mimo 乱码自愈](https://github.com/LiuBaiPang/VCI/releases/tag/v0.46.2)

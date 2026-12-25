@@ -1094,14 +1094,9 @@ class JsBridge(private val context: Context, private val webView: WebView) {
                 httpCalls[reqId] = call          // 登记，供「停止」时立即 cancel
                 try {
                     call.execute().use { resp ->
-                        // 0.47.0：强制按 UTF-8 解码（mimo 乱码防线之一）。
-                        // JSON(RFC 8259) 只允许 UTF-8，但个别网关/中转会把 charset
-                        // 错标成 gbk 等，OkHttp 的 string() 会照错标的解 → 中文整体
-                        // 变乱码，而工具调用的 ASCII 参数反而幸存（现象极具迷惑性）。
-                        val text = String(resp.body?.bytes() ?: ByteArray(0), Charsets.UTF_8)
                         JSONObject().apply {
                             put("status", resp.code)
-                            put("body", text)
+                            put("body", resp.body?.string() ?: "")
                         }
                     }
                 } finally {

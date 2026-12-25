@@ -21,8 +21,8 @@
 1. **只增不减**，三段都是非负整数；不回退、不复用旧号。
    （唯一例外是第 5 条的 0.40.0 起点调整——那是一次**已声明的一次性改号**，不构成先例。）
 2. 动了哪一段，就按那段的含义记进本文件的"功能记录"，说明这次改的是发布、完善还是打磨。
-3. Android `versionCode` 必须始终严格递增（当前 109），保证新包永远能覆盖安装旧包。
-4. 当前版本：**0.46.2**（A=0 · B=46 · C=2，versionCode 109）。
+3. Android `versionCode` 必须始终严格递增（当前 110），保证新包永远能覆盖安装旧包。
+4. 当前版本：**0.46.3**（A=0 · B=46 · C=3，versionCode 110）。
 5. **版本号起点（2026-12-09 定）**：自本版起**以 0.40 起算**——
    原计划的 0.32.2 尚未提交、未发布，直接改为 **0.40.0（versionCode 100）**，B 段从 32 跳到 40、C 归 0。
    此前 0.24.0 → 0.32.1 的演进照旧有效，只是「下一段从 40 开始」。
@@ -34,6 +34,16 @@
 ---
 
 ## 二、功能记录
+
+### 0.46.3（versionCode 110）· 2026-12-26 · 恢复至 v0.46.0 老版 Agent 对话与回复状态
+
+- **类型**：打磨（C 段 +1）—— 按用户要求，将 Agent 对话与模型请求/回复链路完整回退至 `v0.46.0`（`b4b459a`，与 `v0.45.1` 及更早版本一致的基线），其余功能（0.46.0 液态玻璃、0.45.x 引导开关与更新等）全部保持不动。
+- **回退范围（精准对应 0.46.1 + 0.46.2 改动，不动其他模块）**：
+  - `proj/app/src/main/assets/www/app.js`：完整恢复至 `b4b459a`（移除 `0.46.1`/`0.46.2` 新增的 `stripSpecialTokens`、`looksTokenSalad`、`isReasoningModel`、`resolveThinking`、`saladCore`/`reasoningSalad`/`contentSalad`、`badLlmTurnReason`、`toWireMessages`、`agentLoop` 乱码丢弃重试环、`sanitizeHistory` 伪正文清空、`cfgThinkMode` 设置项；恢复老版 `normalizeLlmMessage`、`callLLM` 默认携带 `temperature`、老版 `agentLoop` 与 `sanitizeHistory`）。
+  - `proj/app/src/main/assets/www/index.html`：移除 `0.46.2` 新增的 `#cfgThinkMode` 下拉项，恢复至 `b4b459a`。
+  - `proj/app/src/main/java/com/vci/mobileide/JsBridge.kt`：`doHttp` 响应读取恢复为老版 `resp.body?.string() ?: ""`（`b4b459a`）。
+  - `tools/tests/`：恢复 `llm-retry.test.mjs` 至 `b4b459a`，移除 `mimo-sanitize.test.mjs`（单测回到 87 项）。
+- **版本**：`versionName 0.46.2 → 0.46.3`、`versionCode 109 → 110`（保证可直接覆盖安装 0.46.2）。
 
 ### 0.46.2（versionCode 109）· 2026-12-25 · 修：mimo 乱码根治（检测 → 丢弃 → 重试）
 
