@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-25 · 0.46.1 正式发布（修 mimo 乱码）
+
+- Release：[VCI 工作台 v0.46.1 · 修 mimo 乱码](https://github.com/LiuBaiPang/VCI/releases/tag/v0.46.1)
+- 附件：`VCI-Workbench-v0.46.1-release.apk`（33,206,098 字节，即
+  `apk产出\VCI工作台-v0.46.1-修mimo乱码-release.apk`，versionCode 108）。
+- tag `v0.46.1` 指向 main `c62e004`；资产名沿用英文约定（GitHub 会洗掉中文文件名）。
+- 内容：mimo 乱码四层根因修复，详见同日「0.46.1：修——mimo 模型乱码」条目与《功能记录》。
+
+---
+
 ## 2026-12-25 · 0.46.1：修——mimo 模型乱码、无法正常对话（versionCode 108）
 
 - **来源**：实测反馈——连 mimo 模型一直蹦乱码、无法正常对话，发送后任务立刻显示"已发送完"。
