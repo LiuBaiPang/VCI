@@ -11,6 +11,9 @@ import { extractFunction, loadSource } from "./load-app-fns.mjs";
 const src = loadSource();
 const classifyLlmFailure = eval(`(${extractFunction(src, "classifyLlmFailure")})`);
 const llmRetryDelay = eval(`(${extractFunction(src, "llmRetryDelay")})`);
+// 0.46.1：callLLM 里新引用了 isReasoningModel（推理模型不发温度），
+// 不抠进来的话 eval 出的 callLLM 调用时会 ReferenceError，错误信息对不上断言。
+const isReasoningModel = eval(`(${extractFunction(src, "isReasoningModel")})`);
 // 「停止后不许重试」这条不变量长在 callLLM 里，得把它整只抠出来才能测。
 // extractFunction 从 `function callLLM(` 开始切，**会把 async 关键字切掉**，
 // 不补回去的话函数体里的 await 直接 SyntaxError。

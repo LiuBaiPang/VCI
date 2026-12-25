@@ -21,8 +21,8 @@
 1. **只增不减**，三段都是非负整数；不回退、不复用旧号。
    （唯一例外是第 5 条的 0.40.0 起点调整——那是一次**已声明的一次性改号**，不构成先例。）
 2. 动了哪一段，就按那段的含义记进本文件的"功能记录"，说明这次改的是发布、完善还是打磨。
-3. Android `versionCode` 必须始终严格递增（当前 107），保证新包永远能覆盖安装旧包。
-4. 当前版本：**0.46.0**（A=0 · B=46 · C=0，versionCode 107）。
+3. Android `versionCode` 必须始终严格递增（当前 108），保证新包永远能覆盖安装旧包。
+4. 当前版本：**0.46.1**（A=0 · B=46 · C=1，versionCode 108）。
 5. **版本号起点（2026-12-09 定）**：自本版起**以 0.40 起算**——
    原计划的 0.32.2 尚未提交、未发布，直接改为 **0.40.0（versionCode 100）**，B 段从 32 跳到 40、C 归 0。
    此前 0.24.0 → 0.32.1 的演进照旧有效，只是「下一段从 40 开始」。
@@ -34,6 +34,33 @@
 ---
 
 ## 二、功能记录
+
+### 0.46.1（versionCode 108）· 2026-12-25 · 修：mimo 模型乱码、无法正常对话
+
+- **类型**：打磨（C 段 +1）—— 只修对话质量，不加功能。
+- **现象**：连 mimo 模型持续蹦乱码（token 沙拉 + 路径/HTML 残片），无法正常对话；
+  发送后任务立刻显示"已发送完"——乱码回复不带工具调用 → `isFinal` → 循环结束、按钮复位（是症状不是独立 bug）。
+- **根因（四层，全部修掉）**：
+  1. **雪球主犯**：旧版把空正文的思维链改写成「🧠 思维链输出：…」伪正文存进历史**原样回传**，
+     模型被自己的脏文本带崩 → 越聊越乱（截图里的乱码正是它自己上一轮的输出）；
+  2. 网关没做 `skip_special_tokens` → `<|...|>`、`<thinking>` 类残片直接进正文与历史；
+  3. 推理模型吃 `temperature`（被拒 400，或干扰思考链采样——官方锁死温度为 1 的原因）；
+  4. 潜在：OkHttp `string()` 按**错标的 charset** 解码 → 中文整体乱码、而 ASCII 工具参数幸存（现象极具迷惑性）。
+- **改法**：
+  - 新增四个顶层可测函数：`stripSpecialTokens`（剥特殊 token）、`looksTokenSalad`（乱码哨兵）、
+    `isReasoningModel`（mimo/reasoner/qwq/thinking/r1/o1–o4/gpt-5 命中；`*-chat` 对话变体除外）、`cleanOutboundMsg`（出站清污）；
+  - `normalizeLlmMessage` 入站清污 + 哨兵留痕 `warnCtx("llm.token_salad")`（为下次归因存证）；
+  - `sanitizeHistory` 每轮发送前出站：🧠 伪正文 → 中性占位「（上一轮模型只输出了思考，没有正文）」、
+    剥 token、删 `reasoning_content` 字段 —— **断雪球主防线**；
+  - `callLLM`：推理模型不发 `temperature`；400 报 `temperature/top_p` → `{noTemp:true}` 自动降级重试一次；
+  - `JsBridge.doHttp`：强制 UTF-8 解码（RFC 8259 只允许 UTF-8，不信 charset 头）。
+- **验证**：
+  - 新增 `tools/tests/mimo-sanitize.test.mjs` **9 例**（含照抄实测截图乱码形状的端到端断言）；
+  - 全量回归 **96/96 通过**（`llm-retry.test` 同步补抠 `isReasoningModel` 依赖）；
+  - 浏览器实测：四函数行为全符合预期、液态玻璃皮肤无回归（tier=ultra）；
+  - Gradle `BUILD SUCCESSFUL`，aapt 核验 `versionCode 108 / 0.46.1`。
+- **若修后仍乱**：本修复保证"不再自我放大"——若首条仍沙拉，说明上游端点（官方/中转）本身在吐乱码，
+  凭 `llm.token_salad` 留痕或抓原始响应定位上游；另可试换官方端点排除中转问题。
 
 ### 0.46.0（versionCode 107）· 2026-12-25 · 液态玻璃按 lbx-liquid-glass 标准接入与实机光效调优
 

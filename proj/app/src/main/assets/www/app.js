@@ -3144,6 +3144,49 @@ function saveLiveCfgFromForm() {
   updateCtxMeter(); // 预算变了，🧠 指示立即重算
 }
 
+// ---------- 0.47.0：模型输出清污与推理模型判定（mimo 乱码修复） ----------
+
+/** 网关没做 skip_special_tokens 时，模型特殊 token 会原样漏进正文（<|end|>、<thinking> 之类） */
+function stripSpecialTokens(s) {
+  return String(s)
+    .replace(/<\|[^|]{0,80}\|>/g, "")                       // DeepSeek/Qwen 系 <|start|> <|end|> 等
+    .replace(/<\/?(?:think|thinking|thought|reasoning|cot)(?:\s[^>]{0,40})?>/gi, ""); // <thinking> 类标签残片
+}
+
+/** 乱码哨兵：清污后仍带这些特征 → 大概率是 token 沙拉，留痕到 errLog 便于归因 */
+function looksTokenSalad(s) {
+  return /<\/>|<\||�{2,}|--\d+;;/.test(String(s || ""));
+}
+
+/**
+ * 推理模型判定（0.47.0）：这类模型的 temperature 会被 API 直接拒（400）
+ * 或干扰思考链采样（官方把温度锁死为 1 就是这个原因）——判定命中就不发温度。
+ * 保守名单：只认得出名字里带明确标记的；*-chat 对话变体（gpt-5-chat、deepseek-chat）照发。
+ */
+function isReasoningModel(model) {
+  const m = String(model || "").toLowerCase();
+  if (/chat/.test(m)) return false;
+  return /mimo|reasoner|qwq|thinking|deepseek-r1|-r1\b|^r1\b|\bo[1-4]\b|gpt-5/.test(m);
+}
+
+/**
+ * 出站消息清污（0.47.0 · 断雪球）：
+ * 旧版本会把思维链改写成「🧠 思维链输出：…」伪正文存进历史并原样回传，
+ * 模型看到自己的脏文本会继续崩 —— 越聊越乱（mimo 实测现象）。
+ * 这里：🧠 伪正文 → 中性占位；特殊 token 剥掉；reasoning_content 字段不回传
+ * （各家网关接受度不一，正文里已带展示）。
+ */
+function cleanOutboundMsg(m) {
+  if (!m || m.role !== "assistant") return m;
+  if (typeof m.content === "string" && m.content) {
+    let c = stripSpecialTokens(m.content);
+    if (/^🧠\s*思维链输出/.test(c)) c = "（上一轮模型只输出了思考，没有正文）";
+    m.content = c;
+  }
+  if (m.reasoning_content) delete m.reasoning_content;
+  return m;
+}
+
 // 四形态响应归一化（W2：MNN 等本地服务返回形状不一，导致气泡永远停在「思考中…」）
 // 形态1 标准 chat：choices[0].message（思维链模型 content 可能为空、正文在 reasoning_content）
 // 形态2 completion：choices[0].text
@@ -3154,19 +3197,22 @@ function normalizeLlmMessage(data) {
   if (c0 && c0.message) {
     const m = c0.message;
     if (Array.isArray(m.content)) m.content = m.content.map(p => (p && p.text) || "").join(""); // 多模态 content block
+    if (typeof m.reasoning_content === "string") m.reasoning_content = stripSpecialTokens(m.reasoning_content);
     if ((!m.content || !String(m.content).trim()) && m.reasoning_content) {
       m.content = "🧠 思维链输出：\n" + m.reasoning_content; // 思维链模型把正文吐在 reasoning_content
     }
     if (m.content != null && typeof m.content !== "string") m.content = String(m.content);
+    if (typeof m.content === "string") m.content = stripSpecialTokens(m.content);
+    try { if (m.content && looksTokenSalad(m.content)) warnCtx("llm.token_salad", m.content.slice(0, 300)); } catch (e) {}
     return m;
   }
-  if (c0 && typeof c0.text === "string") return { role: "assistant", content: c0.text };
+  if (c0 && typeof c0.text === "string") return { role: "assistant", content: stripSpecialTokens(c0.text) };
   if (c0 && c0.delta) {
     const d = c0.delta;
-    return { role: "assistant", content: d.content || d.reasoning_content || "", tool_calls: d.tool_calls };
+    return { role: "assistant", content: stripSpecialTokens(d.content || d.reasoning_content || ""), tool_calls: d.tool_calls };
   }
   const top = data && (data.content !== undefined ? data.content : (data.response !== undefined ? data.response : data.text));
-  if (typeof top === "string") return { role: "assistant", content: top };
+  if (typeof top === "string") return { role: "assistant", content: stripSpecialTokens(top) };
   throw new Error("API 返回格式无法识别（既不是 message/text/delta 也不是顶层文本）: " + JSON.stringify(data).slice(0, 300));
 }
 
@@ -3208,9 +3254,14 @@ async function callLLM(messages, opts) {
   const payload = {
     model: cfg.model,
     messages,
-    temperature: isNaN(cfg.temperature) ? 0.3 : cfg.temperature,
     stream: false, // W2：显式非流式——MNN 等本地服务对流式/缺省支持不稳，导致有输出但界面收不到
   };
+  // 0.47.0：推理模型（mimo / reasoner / gpt-5 …）不吃 temperature —— 要么被 API
+  // 直接拒（400），要么干扰思考链采样（官方把温度锁死为 1 就是这个原因）；
+  // 普通模型照发原值。调用方可用 { noTemp: true } 强制去掉（400 降级重试用）。
+  if (!(opts && opts.noTemp) && !isReasoningModel(cfg.model)) {
+    payload.temperature = isNaN(cfg.temperature) ? 0.3 : cfg.temperature;
+  }
   // 部分视觉模型/网关不接受 function calling，或与多模态 content 组合会 400；
   // 这种情况由调用方传 { noTools: true } 重试一次（见 agentLoop 的 400 分支）
   if (!(opts && opts.noTools)) payload.tools = AGENT_TOOLS;
@@ -3815,6 +3866,7 @@ async function agentLoop(userText, images) {
   try {
     let retried400 = false;
     let retriedNoTools = false;
+    let retriedNoTemp = false; // 0.47.0：采样参数 400 降级（去 temperature 重试）
     // 轮数上限可控（设置页「单任务轮数上限」，默认 40）：到限不硬停，弹窗询问续跑
     const cfgRounds = getApiConfig().maxRounds;
     const roundLimit = (cfgRounds > 0 && !isNaN(cfgRounds)) ? cfgRounds : 40;
@@ -3851,10 +3903,15 @@ async function agentLoop(userText, images) {
         msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()]);
       } catch (e) {
         // 协议性 400 自愈重试（各一次）：
+        //  0) 接口不接受采样参数（temperature/top_p…，推理模型常见）→ 去掉温度重试
         //  1) tool_calls 配对残缺 → 深度清理历史重试
         //  2) 接口不接受 tools（尤其视觉模型 + 多模态组合）→ 去掉工具参数重试
         const em = String((e && e.message) || "");
-        if (!retried400 && /tool_call/i.test(em)) {
+        if (!retriedNoTemp && /temperature|top_p|logit_bias|penalt/i.test(em)) {
+          retriedNoTemp = true;
+          addMsg("assistant", "ℹ️ 该接口不接受采样参数（temperature/top_p），已自动去掉重试一次。");
+          msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()], { noTemp: true });
+        } else if (!retried400 && /tool_call/i.test(em)) {
           retried400 = true;
           hardSanitizeHistory();
           msg = await callLLM([{ role: "system", content: buildSystemPrompt() }, ...buildSendHistory()]);
@@ -4612,6 +4669,11 @@ function sanitizeHistory() {
     }
   }
   State.chatHistory = cleaned;
+
+  // ---- 出站清污（0.47.0 · mimo 乱码雪球修复）----
+  // 旧版本把思维链改写成「🧠 思维链输出：…」伪正文存进历史并原样回传，
+  // 模型被自己的脏文本带崩后越聊越乱；这里每轮发送前统一中性化 + 剥特殊 token。
+  State.chatHistory.forEach(cleanOutboundMsg);
 
   // ---- 正向补全：缺失的 tool 响应补占位 ----
   const seen = new Set();
