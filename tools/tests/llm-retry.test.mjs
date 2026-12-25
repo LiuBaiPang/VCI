@@ -14,6 +14,14 @@ const llmRetryDelay = eval(`(${extractFunction(src, "llmRetryDelay")})`);
 // 0.46.1：callLLM 里新引用了 isReasoningModel（推理模型不发温度），
 // 不抠进来的话 eval 出的 callLLM 调用时会 ReferenceError，错误信息对不上断言。
 const isReasoningModel = eval(`(${extractFunction(src, "isReasoningModel")})`);
+// 0.46.2：callLLM 还引用了思考模式解析与出站整形，同样要抠进来（调用时按词法作用域解析）
+const stripSpecialTokens = eval(`(${extractFunction(src, "stripSpecialTokens")})`);
+const supportsThinkingToggle = eval(`(${extractFunction(src, "supportsThinkingToggle")})`);
+const needsReasoningEcho = eval(`(${extractFunction(src, "needsReasoningEcho")})`);
+const resolveThinking = eval(`(${extractFunction(src, "resolveThinking")})`);
+const saladCore = eval(`(${extractFunction(src, "saladCore")})`);
+const reasoningSalad = eval(`(${extractFunction(src, "reasoningSalad")})`);
+const toWireMessages = eval(`(${extractFunction(src, "toWireMessages")})`);
 // 「停止后不许重试」这条不变量长在 callLLM 里，得把它整只抠出来才能测。
 // extractFunction 从 `function callLLM(` 开始切，**会把 async 关键字切掉**，
 // 不补回去的话函数体里的 await 直接 SyntaxError。

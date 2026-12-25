@@ -94,8 +94,8 @@ step("文档版本与 build.gradle 一致（0.32.0 发布时这里漏过）");
     const docs = [
       ["README.md", firstExisting([
         path.join(ROOT, "README.md"),
+        path.join(ROOT, "..", "..", "..", "VCI-GLASS", "README.md"), // 活跃工作克隆优先（VCI 克隆可能落后于远端）
         path.join(ROOT, "..", "..", "..", "VCI", "README.md"),
-        path.join(ROOT, "..", "..", "..", "VCI-GLASS", "README.md"),
       ])],
       ["功能记录", firstExisting([
         path.join(ROOT, "VCI工作台-功能记录.md"),
