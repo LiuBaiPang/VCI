@@ -6,12 +6,22 @@
 
 ---
 
+## 2026-12-26 · 0.46.3 正式发布（恢复老版 Agent 对话回复状态）
+
+- Release：[VCI 工作台 v0.46.3 · 恢复老版 Agent 对话回复状态](https://github.com/LiuBaiPang/VCI/releases/tag/v0.46.3)
+- 附件：`VCI-Workbench-v0.46.3-release.apk`（33,205,238 字节，SHA-256 `ea025094ab202987d4d787637cd0b777769104460546601d894bb799d1ddf997`，即 `apk产出\VCI工作台-v0.46.3-恢复老版对话回复-release.apk`，versionCode 110）。
+- 配套 Debug 归档：`apk产出\VCI工作台-v0.46.3-恢复老版对话回复-debug.apk`（36,540,461 字节，SHA-256 `f7712bfecd26a3949485295a5a939a2cb32d59c4107df13de7c0ff8cf216132d`）。
+- tag `v0.46.3` 指向 main `7e4b38d`；资产名沿用英文约定（GitHub 会洗掉中文文件名）。
+- 内容：将 Agent 对话与模型调用/回复链路完整恢复至 `v0.46.0`（`b4b459a`）老版基线，其余功能保持不动，详见下条与《功能记录》0.46.3。
+
+---
+
 ## 2026-12-26 · 0.46.3：恢复至 v0.46.0 老版 Agent 对话与回复状态（versionCode 110）
 
 - **来源**：用户实测 0.46.2 仍输出乱码，指示对照老版本无乱码代码，先将 Agent 对话与模型回复链路恢复至老版本状态，其余功能保持不动。
 - **版本**：`versionName 0.46.2 → 0.46.3`、`versionCode 109 → 110`（C 段 +1，支持覆盖安装 0.46.2）。
 - **改动**：将 `app.js`、`index.html`、`JsBridge.kt`、`llm-retry.test.mjs` 精确恢复至 `v0.46.0`（`b4b459a`，该版本的 `normalizeLlmMessage`、`callLLM` 请求体、`sanitizeHistory` 与 `v0.45.1` 及 `v0.19.9` 一致），移除 `0.46.1`/`0.46.2` 新增的 mimo 清洗/自愈/思考模式代码与 `mimo-sanitize.test.mjs`；0.46.0 液态玻璃、0.45.x 引导开关与更新等其余改动完全保留。
-- **状态**：已完成本地构建、双包归档与门禁校验（待用户确认是否推送 Git 并发布 Release）。
+- **状态**：已提交推送（`7e4b38d`，tag `v0.46.3`）并发布 GitHub Release（见上条）。
 
 ---
 
